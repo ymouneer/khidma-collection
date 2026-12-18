@@ -226,6 +226,55 @@
     resize: vertical; font-family: inherit;
   }
 
+  /* Per-kafala granular (expand multi-kafala متكفل) */
+  .kafeel-expand-kafalat {
+    background: transparent; border: 1px solid var(--border);
+    cursor: pointer; font-size: 11px; padding: 3px 9px;
+    color: var(--muted); border-radius: 12px; font-family: inherit;
+    transition: all var(--t-fast); white-space: nowrap;
+  }
+  .kafeel-expand-kafalat:hover { border-color: var(--accent); color: var(--accent); background: var(--cream); }
+  .kafeel-row.kafalat-open .kafeel-expand-kafalat { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .kafala-sublist {
+    display: none; grid-column: 1 / -1;
+    margin: 8px 0 0; padding: 10px 12px;
+    background: var(--cream); border-radius: 6px;
+    border: 1px solid var(--border-light);
+  }
+  .kafeel-row.kafalat-open .kafala-sublist { display: block; }
+  .kafala-item {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 0; border-bottom: 1px dotted var(--border-light);
+    font-size: 12.5px;
+  }
+  .kafala-item:last-child { border-bottom: none; }
+  .kafala-chk {
+    width: 20px; height: 20px; border-radius: 4px;
+    background: #fff; border: 2px solid var(--border);
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer; flex-shrink: 0; font-size: 11px; font-weight: 700;
+    transition: all var(--t-fast);
+  }
+  .kafala-chk:hover { border-color: var(--accent); }
+  .kafala-chk.paid { background: var(--success); border-color: var(--success); color: #fff; }
+  .kafala-chk.unpaid { background: var(--danger); border-color: var(--danger); color: #fff; }
+  .kafala-chk.prepaid { background: var(--info); border-color: var(--info); color: #fff; cursor: default; }
+  .kafala-item-info { flex: 1; min-width: 0; }
+  .kafala-item-child { font-weight: 500; }
+  .kafala-item-meta { font-size: 10.5px; color: var(--muted); }
+  .kafala-item-amt { color: var(--accent); font-weight: 600; font-feature-settings: "tnum"; }
+
+  /* Sadaqat section */
+  .section-header {
+    font-size: 11px; color: var(--muted); font-weight: 700;
+    text-transform: uppercase; letter-spacing: 1px;
+    padding: 16px 4px 8px; margin-top: 8px;
+    border-bottom: 1px solid var(--border-light);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .section-header .section-icon { color: var(--gold); font-size: 14px; }
+  .pt-card.sadaqat-row { border-right: 4px solid var(--gold); background: #fffdf5; }
+
   /* Cloud status */
   .cloud-status {
     position: fixed; bottom: 20px; left: 20px;
@@ -347,7 +396,7 @@
 // NO AUTH for Nashwa's tool
 initFirebase();
 
-let allKafalat = {}, allPeople = {}, state = {};
+let allKafalat = {}, allPeople = {}, allConfig = {}, state = {};
 let CURRENT_MONTH = getWorkingMonth();
 let saveTimer = null;
 let syncingFromCloud = false;
@@ -383,7 +432,7 @@ async function load() {
   try {
     CURRENT_MONTH = getWorkingMonth();
     renderMonthChip('monthChipHolder', (ym) => { CURRENT_MONTH = ym; load(); });
-    [allKafalat, allPeople] = await Promise.all([fetchKafalat(), fetchPeople()]);
+    [allKafalat, allPeople, allConfig] = await Promise.all([fetchKafalat(), fetchPeople(), fetchConfig()]);
     renderCollectorTabs();
     await loadMonth();
     setCloudStatus('ok', '☁️ متصل');
@@ -487,12 +536,14 @@ function setFilter(f) {
 }
 
 function getPtStatus(pt) {
-  const paidCount = pt.kafeel_list.filter(k => getKafeelStatus(pt.pt_id, k.kafeel_id, k) === 'paid').length;
-  const prepaidCount = pt.kafeel_list.filter(k => isKafeelPrepaid(k)).length;
-  const total = pt.kafeel_list.length;
+  const statuses = pt.kafeel_list.map(k => getKafeelStatus(pt.pt_id, k.kafeel_id, k));
+  const total = statuses.length;
+  const prepaidCount = statuses.filter(s => s === 'prepaid').length;
+  const paidCount = statuses.filter(s => s === 'paid').length;
+  const partialCount = statuses.filter(s => s === 'partial').length;
   if (prepaidCount === total) return 'prepaid';
   if (paidCount + prepaidCount === total) return 'paid';
-  if (paidCount > 0) return 'partial';
+  if (paidCount > 0 || partialCount > 0) return 'partial';
   return 'unpaid';
 }
 
@@ -500,8 +551,48 @@ function isKafeelPrepaid(kafeel) {
   return kafeel.prepaid_through && kafeel.prepaid_through >= CURRENT_MONTH;
 }
 
+// ─── Per-fid (granular) helpers ───
+// A kafeel may sponsor multiple kafalat (funding entries). Status can be tracked:
+//  (a) at kafeel level (default/legacy)  OR
+//  (b) per-fid (granular, when user expands and ticks individual kafalat)
+// When fids are present, they drive the aggregate.
+function getFidPaymentEntry(ptId, kafeelId, fid) {
+  return state[ptId]?.kafeel_payments?.[kafeelId]?.fids?.[fid] || null;
+}
+function isFundingPrepaid(f) {
+  return f && f.prepaid_through && f.prepaid_through >= CURRENT_MONTH;
+}
+function getFidStatus(ptId, kafeelId, fid, funding) {
+  if (isFundingPrepaid(funding)) return 'prepaid';
+  const e = getFidPaymentEntry(ptId, kafeelId, fid);
+  if (e && e.status) return e.status;
+  // Fallback: legacy kafeel-level status covers all fids under it
+  const kEntry = state[ptId]?.kafeel_payments?.[kafeelId];
+  if (kEntry && kEntry.status && !kEntry.fids) return kEntry.status;
+  return 'pending';
+}
+function computeKafeelAggregateFromFids(ptId, kafeel) {
+  const fids = state[ptId]?.kafeel_payments?.[kafeel.kafeel_id]?.fids;
+  if (!fids || Object.keys(fids).length === 0) return null; // use legacy path
+  const items = (kafeel.kafalat || []).map(({funding}) => ({
+    fid: funding.fid,
+    prepaid: isFundingPrepaid(funding),
+    status: fids[funding.fid]?.status || 'pending'
+  }));
+  const effective = items.filter(i => !i.prepaid);
+  if (effective.length === 0) return 'prepaid';
+  const paidN = effective.filter(i => i.status === 'paid').length;
+  if (paidN === effective.length) return 'paid';
+  if (paidN > 0) return 'partial';
+  if (effective.every(i => i.status === 'unpaid')) return 'unpaid';
+  return 'pending';
+}
+
 function getKafeelStatus(ptId, kafeelId, kafeelData) {
   if (isKafeelPrepaid(kafeelData)) return 'prepaid';
+  // If per-fid granular data exists, derive aggregate from it
+  const fromFids = computeKafeelAggregateFromFids(ptId, kafeelData);
+  if (fromFids) return fromFids;
   const entry = state[ptId] && state[ptId].kafeel_payments && state[ptId].kafeel_payments[kafeelId];
   if (!entry) return 'pending';
   return entry.status;
@@ -509,7 +600,7 @@ function getKafeelStatus(ptId, kafeelId, kafeelData) {
 
 function renderProgress() {
   const pts = getPTData();
-  const total = pts.length;
+  let total = pts.length;
   let paid = 0, prepaid = 0, remain = 0;
   let collectedAmount = 0, totalAmount = 0;
   pts.forEach(pt => {
@@ -519,6 +610,17 @@ function renderProgress() {
     if (st === 'prepaid') prepaid++;
     if (st !== 'paid' && st !== 'prepaid') remain++;
   });
+  // Include sadaqat fixed sponsors in progress stats (Nashwa or All view only)
+  if (collectorFilter !== 'youssef') {
+    const sponsors = getSadaqatFixedSponsors();
+    sponsors.forEach(sp => {
+      total++;
+      totalAmount += sp.amount;
+      const st = getSadaqatSponsorStatus(sp.key);
+      if (st === 'paid') { paid++; collectedAmount += sp.amount; }
+      else remain++;
+    });
+  }
   const pct = total ? Math.round((paid / total) * 100) : 0;
 
   const collectorLbl = collectorFilter === 'all' ? '' : ` (${collectorFilter === 'youssef' ? 'يوسف' : 'نشوى'})`;
@@ -571,11 +673,120 @@ function renderList() {
     return;
   }
 
-  document.getElementById('ptList').innerHTML = pts.map(pt => renderPt(pt)).join('');
+  const ptHtml = pts.map(pt => renderPt(pt)).join('');
+  // Append sadaqat fixed-sponsors section (only when no search/filter hiding it)
+  const sadaqatHtml = renderSadaqatSection(q);
+  document.getElementById('ptList').innerHTML = ptHtml + sadaqatHtml;
 
   // Show submit if any paid
   const anyPaid = Object.values(state).some(s => (s||{}).overall_status === 'paid' || (s||{}).overall_status === 'partial');
   if (anyPaid) document.getElementById('submitBtn').classList.add('show');
+}
+
+// ─── Sadaqat fixed sponsors (Nura · Iglal · Dalia) as collection items ───
+// State path: state['__sadaqat_fixed__'].kafeel_payments[sponsorKey] = {status, paid_at, amount, note}
+// This is UI-only; does NOT feed into closure totals (those come from kafalat.funding with source='sadaqat').
+const SADAQAT_FIXED_PT_ID = '__sadaqat_fixed__';
+function getSadaqatFixedSponsors() {
+  const fixed = (allConfig && allConfig.sadaqat_fixed_sponsors) || {};
+  return Object.entries(fixed).map(([name, amount]) => ({
+    name, amount: Number(amount)||0,
+    key: `sfs_${name}`
+  }));
+}
+function getSadaqatSponsorStatus(key) {
+  const e = state[SADAQAT_FIXED_PT_ID]?.kafeel_payments?.[key];
+  return e?.status || 'pending';
+}
+function renderSadaqatSection(searchQuery) {
+  // Honor collector filter — sadaqat sponsors go to Nashwa by default
+  if (collectorFilter === 'youssef') return '';
+  const sponsors = getSadaqatFixedSponsors();
+  if (!sponsors.length) return '';
+  // Honor search
+  let filtered = sponsors;
+  if (searchQuery) {
+    const qn = normalize(searchQuery);
+    filtered = sponsors.filter(sp => normalize(sp.name).includes(qn));
+    if (!filtered.length) return '';
+  }
+  // Honor status filter
+  if (statusFilter !== 'all') {
+    filtered = filtered.filter(sp => {
+      const st = getSadaqatSponsorStatus(sp.key);
+      if (statusFilter === 'paid') return st === 'paid';
+      if (statusFilter === 'unpaid') return st !== 'paid';
+      return true;
+    });
+    if (!filtered.length) return '';
+  }
+
+  const rows = filtered.map(sp => {
+    const st = getSadaqatSponsorStatus(sp.key);
+    const isPaid = st === 'paid';
+    const noteVal = (state[SADAQAT_FIXED_PT_ID]?.kafeel_payments?.[sp.key]?.note) || '';
+    const hasNote = noteVal.length > 0;
+    const paidBtn = isPaid
+      ? `<button class="paid-btn paid" onclick="toggleSadaqatSponsor('${sp.key}', ${sp.amount})">✓ مدفوع</button>`
+      : `<button class="paid-btn" onclick="toggleSadaqatSponsor('${sp.key}', ${sp.amount})">دفع</button>`;
+    const cardClass = isPaid ? 'all-paid' : '';
+    return `<div class="pt-card unified sadaqat-row ${cardClass}">
+      <div class="unified-row">
+        <div class="unified-info">
+          <div class="unified-name">${sp.name} <span class="unified-sub">💰 صدقة شهرية ثابتة</span></div>
+        </div>
+        ${paidBtn}
+        <span></span>
+        <div class="unified-amount"><b>${fmt(sp.amount)}</b> جنيه</div>
+        <button class="notes-btn ${hasNote?'active':''}" onclick="toggleUnifiedNotes(this)" title="ملاحظات">${hasNote?'📝':'📄'}</button>
+      </div>
+      <div class="unified-notes">
+        <textarea placeholder="ملاحظات..." oninput="updateSadaqatSponsorNote('${sp.key}', this.value)">${noteVal}</textarea>
+      </div>
+    </div>`;
+  }).join('');
+
+  return `<div class="section-header"><span class="section-icon">💰</span> الصدقات الشهرية الثابتة</div>${rows}`;
+}
+
+async function toggleSadaqatSponsor(key, amount) {
+  event.stopPropagation();
+  const current = getSadaqatSponsorStatus(key);
+  const next = current === 'paid' ? 'pending' : 'paid';
+  if (next === 'paid') {
+    const sponsor = getSadaqatFixedSponsors().find(s => s.key === key);
+    const ok = confirm(`تأكيد استلام ${fmt(amount)} جنيه صدقة من ${sponsor?.name || ''}؟`);
+    if (!ok) return;
+  }
+  if (!state[SADAQAT_FIXED_PT_ID]) state[SADAQAT_FIXED_PT_ID] = {kafeel_payments: {}};
+  if (!state[SADAQAT_FIXED_PT_ID].kafeel_payments) state[SADAQAT_FIXED_PT_ID].kafeel_payments = {};
+  const existingNote = state[SADAQAT_FIXED_PT_ID].kafeel_payments[key]?.note;
+  if (next === 'pending') {
+    delete state[SADAQAT_FIXED_PT_ID].kafeel_payments[key];
+  } else {
+    state[SADAQAT_FIXED_PT_ID].kafeel_payments[key] = {status: 'paid', paid_at: Date.now(), amount};
+    if (existingNote) state[SADAQAT_FIXED_PT_ID].kafeel_payments[key].note = existingNote;
+  }
+  // Mark overall_status so submit button appears
+  const sponsors = getSadaqatFixedSponsors();
+  const allPaid = sponsors.every(s => getSadaqatSponsorStatus(s.key) === 'paid');
+  const anyPaid = sponsors.some(s => getSadaqatSponsorStatus(s.key) === 'paid');
+  state[SADAQAT_FIXED_PT_ID].overall_status = allPaid ? 'paid' : (anyPaid ? 'partial' : 'unpaid');
+  bumpInteraction();
+  renderList();
+  renderProgress();
+  save();
+  setTimeout(() => { document.getElementById('submitBtn').classList.add('show'); }, 50);
+}
+
+function updateSadaqatSponsorNote(key, val) {
+  if (!state[SADAQAT_FIXED_PT_ID]) state[SADAQAT_FIXED_PT_ID] = {kafeel_payments: {}};
+  if (!state[SADAQAT_FIXED_PT_ID].kafeel_payments) state[SADAQAT_FIXED_PT_ID].kafeel_payments = {};
+  if (!state[SADAQAT_FIXED_PT_ID].kafeel_payments[key]) {
+    state[SADAQAT_FIXED_PT_ID].kafeel_payments[key] = {status: 'pending'};
+  }
+  state[SADAQAT_FIXED_PT_ID].kafeel_payments[key].note = val;
+  save();
 }
 
 // Export filtered collection view as CSV (per-kafeel rows)
@@ -800,10 +1011,18 @@ function renderKafeelRow(ptId, kafeel, isSingle) {
   }
 
   const rowClass = status === 'paid' || prepaid ? 'paid-row' : '';
+  const kafalatCount = (kafeel.kafalat || []).length;
+  const hasMultipleKafalat = kafalatCount > 1;
+
+  // Granular per-kafala expand button (only when multi-kafala)
+  const granularBtn = hasMultipleKafalat ? `<button class="kafeel-expand-kafalat" onclick="toggleKafalaSublist(this)" title="عرض الكفالات فردياً">${kafalatCount} كفالات ▼</button>` : '';
+
+  // Per-kafala sublist (hidden by default; shown when user clicks expand)
+  const kafalaSublist = hasMultipleKafalat ? renderKafalaSublist(ptId, kafeel) : '';
 
   return `<div class="kafeel-row ${rowClass}" data-kafeel="${kafeel.kafeel_id}">
     <div class="kafeel-info">
-      <div class="kafeel-name">${name}</div>
+      <div class="kafeel-name">${name}${hasMultipleKafalat ? ` <span style="font-size:10.5px;color:var(--muted);font-weight:500">(${kafalatCount})</span>` : ''}</div>
       ${detailLine ? `<div class="kafeel-detail">${detailLine}</div>` : ''}
     </div>
     ${paidBtn}
@@ -812,10 +1031,124 @@ function renderKafeelRow(ptId, kafeel, isSingle) {
     </select>
     <div class="kafeel-amount">${fmt(kafeel.amount)}</div>
     <button class="notes-btn ${hasNote ? 'active' : ''}" onclick="toggleNotes(this)" title="ملاحظات">${hasNote ? '📝' : '📄'}</button>
+    ${granularBtn}
     <div class="kafeel-notes-box">
       <textarea placeholder="ملاحظات لهذا الكفيل..." oninput="updateKafeelNote('${ptId}','${kafeel.kafeel_id}', this.value)">${noteVal}</textarea>
     </div>
+    ${kafalaSublist}
   </div>`;
+}
+
+// Render individual kafalat under a متكفل (for granular per-kafala tracking)
+function renderKafalaSublist(ptId, kafeel) {
+  const rows = (kafeel.kafalat || []).map(({kafala, funding}) => {
+    const prepaid = isFundingPrepaid(funding);
+    const status = getFidStatus(ptId, kafeel.kafeel_id, funding.fid, funding);
+    const childName = (kafala.child && kafala.child !== 'nan' && kafala.child !== 'NaN') ? kafala.child : '(بلا اسم)';
+    const guardianName = (allPeople[kafala.guardian_id]||{}).name || '';
+    const metaBits = [guardianName, (kafala.area||'').replace(/_/g,' ')].filter(Boolean).join(' · ');
+
+    let chkClass = '', chkIcon = '';
+    if (prepaid) { chkClass = 'prepaid'; chkIcon = '📅'; }
+    else if (status === 'paid') { chkClass = 'paid'; chkIcon = '✓'; }
+    else if (status === 'unpaid') { chkClass = 'unpaid'; chkIcon = '✗'; }
+
+    const metaLine = prepaid
+      ? `مقدماً حتى ${arabicMonth(funding.prepaid_through)}${metaBits ? ' · ' + metaBits : ''}`
+      : metaBits;
+
+    return `<div class="kafala-item">
+      <div class="kafala-chk ${chkClass}" onclick="${prepaid ? '' : `toggleKafalaFid('${ptId}','${kafeel.kafeel_id}','${funding.fid}')`}">${chkIcon}</div>
+      <div class="kafala-item-info">
+        <div class="kafala-item-child">${childName}</div>
+        ${metaLine ? `<div class="kafala-item-meta">${metaLine}</div>` : ''}
+      </div>
+      <div class="kafala-item-amt">${fmt(funding.amount||0)}</div>
+    </div>`;
+  }).join('');
+  return `<div class="kafala-sublist">${rows}</div>`;
+}
+
+function toggleKafalaSublist(btn) {
+  event.stopPropagation();
+  btn.closest('.kafeel-row').classList.toggle('kafalat-open');
+}
+
+// Toggle an individual kafala (fid) under a متكفل — updates fid state and recomputes aggregate
+async function toggleKafalaFid(ptId, kafeelId, fid) {
+  event.stopPropagation();
+  const pt = getPTData(true).find(p => p.pt_id === ptId);
+  if (!pt) return;
+  const kafeel = pt.kafeel_list.find(k => k.kafeel_id === kafeelId);
+  if (!kafeel) return;
+  const pair = (kafeel.kafalat || []).find(x => x.funding.fid === fid);
+  if (!pair || isFundingPrepaid(pair.funding)) return;
+
+  const current = getFidStatus(ptId, kafeelId, fid, pair.funding);
+  const next = current === 'paid' ? 'unpaid' : current === 'unpaid' ? 'pending' : 'paid';
+
+  if (next === 'paid') {
+    const childName = pair.kafala.child || '(بلا اسم)';
+    const kafeelName = (allPeople[kafeelId]||{}).name || '?';
+    const ok = confirm(`تأكيد استلام ${fmt(pair.funding.amount||0)} جنيه من ${kafeelName} عن ${childName}؟`);
+    if (!ok) return;
+  }
+
+  // Ensure state path
+  if (!state[ptId]) state[ptId] = {kafeel_payments: {}};
+  if (!state[ptId].kafeel_payments) state[ptId].kafeel_payments = {};
+  if (!state[ptId].kafeel_payments[kafeelId]) state[ptId].kafeel_payments[kafeelId] = {};
+  if (!state[ptId].kafeel_payments[kafeelId].fids) {
+    // Seeding: if there was a legacy kafeel-level status, materialize it into fids for ALL non-prepaid fids
+    const legacyStatus = state[ptId].kafeel_payments[kafeelId].status;
+    state[ptId].kafeel_payments[kafeelId].fids = {};
+    if (legacyStatus === 'paid' || legacyStatus === 'unpaid') {
+      (kafeel.kafalat || []).forEach(({funding: ff}) => {
+        if (isFundingPrepaid(ff)) return;
+        state[ptId].kafeel_payments[kafeelId].fids[ff.fid] = {status: legacyStatus, paid_at: Date.now()};
+      });
+    }
+  }
+
+  // Apply the toggle to this fid
+  if (next === 'pending') {
+    delete state[ptId].kafeel_payments[kafeelId].fids[fid];
+  } else {
+    state[ptId].kafeel_payments[kafeelId].fids[fid] = {status: next, paid_at: Date.now()};
+  }
+
+  // Recompute aggregate kafeel status
+  const agg = computeKafeelAggregateFromFids(ptId, kafeel);
+  if (agg) {
+    state[ptId].kafeel_payments[kafeelId].status = agg;
+    state[ptId].kafeel_payments[kafeelId].paid_at = Date.now();
+  }
+
+  // Clean-up: if no fids remain, drop the fids key
+  if (state[ptId].kafeel_payments[kafeelId].fids && Object.keys(state[ptId].kafeel_payments[kafeelId].fids).length === 0) {
+    delete state[ptId].kafeel_payments[kafeelId].fids;
+  }
+
+  // Recompute PT overall_status
+  const allPaid = pt.kafeel_list.every(k => {
+    if (isKafeelPrepaid(k)) return true;
+    return getKafeelStatus(ptId, k.kafeel_id, k) === 'paid';
+  });
+  state[ptId].overall_status = allPaid ? 'paid' : 'partial';
+
+  bumpInteraction();
+  renderList();
+  renderProgress();
+  save();
+
+  // Keep the kafala sublist open after re-render
+  setTimeout(() => {
+    const card = document.querySelector(`[data-pt="${ptId}"]`);
+    if (card) card.classList.add('expanded');
+    const row = document.querySelector(`[data-kafeel="${kafeelId}"]`);
+    if (row) row.classList.add('kafalat-open');
+    document.getElementById('submitBtn').classList.add('show');
+  }, 50);
 }
 
 function togglePt(ptId) {
@@ -881,8 +1214,14 @@ async function toggleKafeel(ptId, kafeelId) {
 
   if (!state[ptId]) state[ptId] = {kafeel_payments: {}};
   if (!state[ptId].kafeel_payments) state[ptId].kafeel_payments = {};
-  if (next === 'pending') delete state[ptId].kafeel_payments[kafeelId];
-  else state[ptId].kafeel_payments[kafeelId] = {status: next, paid_at: Date.now()};
+  // Master toggle: clear any per-fid granular state and set at kafeel level (keeps notes)
+  const existingNote = state[ptId].kafeel_payments[kafeelId]?.note;
+  if (next === 'pending') {
+    delete state[ptId].kafeel_payments[kafeelId];
+  } else {
+    state[ptId].kafeel_payments[kafeelId] = {status: next, paid_at: Date.now()};
+    if (existingNote) state[ptId].kafeel_payments[kafeelId].note = existingNote;
+  }
 
   const allPaid = pt.kafeel_list.every(k => {
     if (isKafeelPrepaid(k)) return true;
