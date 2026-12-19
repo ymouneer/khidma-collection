@@ -78,93 +78,110 @@
     font-size: 11.5px; letter-spacing: 0.05em; text-transform: uppercase;
   }
 
-  /* ───── Monthly notes panel ───── */
-  .notes-wrap {
-    max-width: 1080px; margin: 10px auto 0; padding: 0 20px;
-  }
+  /* ───── Notes panel (subtle, compact) ───── */
+  .notes-wrap { max-width: 1080px; margin: 8px auto 0; padding: 0 20px; }
   .notes-card {
-    background: #fff; border: 1px solid var(--border-light); border-radius: var(--r-lg);
-    padding: 20px 22px; box-shadow: var(--shadow-sm);
+    background: #fff; border: 1px solid var(--border-light); border-radius: var(--r-sm);
+    padding: 10px 14px;
   }
   .notes-head {
     display: flex; justify-content: space-between; align-items: center;
-    margin-bottom: 14px; flex-wrap: wrap; gap: 8px;
+    gap: 8px; flex-wrap: wrap;
   }
   .notes-title {
-    display: flex; align-items: center; gap: 10px;
-    font-size: 16px; font-weight: 700; color: var(--accent);
+    display: flex; align-items: center; gap: 6px;
+    font-size: 13px; font-weight: 600; color: var(--muted);
   }
   .notes-title .count {
-    background: var(--gold); color: #fff; padding: 2px 10px;
-    border-radius: 12px; font-size: 11px; font-weight: 700;
+    background: var(--cream-deep); color: var(--accent); padding: 1px 7px;
+    border-radius: 10px; font-size: 10.5px; font-weight: 700;
   }
   .notes-filter {
-    display: flex; gap: 4px; background: var(--cream); padding: 3px;
-    border-radius: 20px; font-size: 11.5px;
+    display: flex; gap: 2px; background: var(--cream); padding: 2px;
+    border-radius: 14px; font-size: 10.5px;
   }
   .notes-filter button {
-    background: transparent; border: none; padding: 5px 12px;
-    border-radius: 16px; cursor: pointer; color: var(--muted); font-weight: 600;
+    background: transparent; border: none; padding: 3px 9px;
+    border-radius: 12px; cursor: pointer; color: var(--muted); font-weight: 600;
+    font-family: inherit;
   }
   .notes-filter button.active { background: var(--accent); color: #fff; }
+  .notes-toggle-btn {
+    background: transparent; border: none; cursor: pointer; padding: 3px 6px;
+    color: var(--muted); font-size: 14px; border-radius: 4px;
+    font-family: inherit;
+  }
+  .notes-toggle-btn:hover { background: var(--cream); }
+
+  .notes-body { display: none; margin-top: 10px; }
+  .notes-body.open { display: block; }
 
   .note-input-row {
-    display: grid; grid-template-columns: 110px 1fr auto; gap: 8px;
-    margin-bottom: 14px; align-items: stretch;
+    display: grid; grid-template-columns: 90px 1fr auto; gap: 6px;
+    margin-bottom: 8px; align-items: stretch;
   }
   .note-input-row select, .note-input-row input, .note-input-row button {
-    padding: 10px 14px; border-radius: var(--r-sm); border: 1px solid var(--border);
-    font-size: 13.5px; font-family: inherit;
+    padding: 6px 10px; border-radius: var(--r-sm); border: 1px solid var(--border);
+    font-size: 12.5px; font-family: inherit;
   }
   .note-input-row select { background: #fff; }
   .note-input-row button {
     background: var(--accent); color: #fff; border: none; cursor: pointer;
-    font-weight: 700;
+    font-weight: 600; font-size: 12px;
   }
   .note-input-row button:hover { background: var(--accent-light); }
 
   .note-item {
-    display: flex; gap: 10px; padding: 12px 14px; margin-bottom: 6px;
-    background: var(--cream); border-radius: var(--r-sm);
-    border-right: 3px solid var(--accent);
-    transition: all var(--t-fast);
+    display: flex; gap: 8px; padding: 7px 10px; margin-bottom: 3px;
+    background: #fafbf7; border-radius: var(--r-sm);
+    border-right: 2px solid var(--accent);
   }
-  .note-item.urgent { border-right-color: #d9534f; background: #fdf1f0; }
-  .note-item.idea   { border-right-color: var(--gold); background: #fdf7e8; }
-  .note-item.done   { opacity: 0.45; background: #f2f3f0; border-right-color: var(--success); }
+  .note-item.urgent { border-right-color: #d9534f; background: #fdf4f3; }
+  .note-item.idea   { border-right-color: var(--gold); background: #fdf9ed; }
+  .note-item.done   { opacity: 0.45; background: #f3f4f1; border-right-color: var(--success); }
   .note-item.done .note-text { text-decoration: line-through; }
 
   .note-check {
-    flex-shrink: 0; width: 20px; height: 20px; cursor: pointer;
-    border: 2px solid var(--border); border-radius: 4px; background: #fff;
+    flex-shrink: 0; width: 16px; height: 16px; cursor: pointer; margin-top: 2px;
+    border: 1.5px solid var(--border); border-radius: 3px; background: #fff;
     display: flex; align-items: center; justify-content: center;
-    font-size: 14px; color: var(--success); font-weight: 700;
+    font-size: 11px; color: var(--success); font-weight: 700;
   }
   .note-check.checked { border-color: var(--success); background: var(--success); color: #fff; }
 
-  .note-body { flex: 1; min-width: 0; }
-  .note-text { font-size: 14px; color: var(--ink); line-height: 1.5; word-break: break-word; }
+  .note-body-c { flex: 1; min-width: 0; }
+  .note-text { font-size: 13px; color: var(--ink); line-height: 1.4; word-break: break-word; }
   .note-meta {
-    display: flex; gap: 8px; flex-wrap: wrap;
-    font-size: 11px; color: var(--muted); margin-top: 4px;
+    display: flex; gap: 6px; flex-wrap: wrap;
+    font-size: 10.5px; color: var(--muted); margin-top: 2px; align-items: center;
   }
-  .note-meta .tag {
-    padding: 1px 7px; border-radius: 10px; font-weight: 600;
-  }
+  .note-meta .tag { padding: 0 6px; border-radius: 8px; font-weight: 600; font-size: 10px; }
   .note-meta .tag.urgent { background: #fde4e2; color: #8e2d26; }
   .note-meta .tag.idea   { background: #fcefc9; color: #6d4e00; }
   .note-meta .tag.normal { background: #e4ece7; color: #2f5b3f; }
+  .note-meta .month-tag  { background: #e9ecfa; color: #3b3f6a; padding: 0 6px; border-radius: 8px; font-weight: 600; font-size: 10px; }
 
   .note-del {
     flex-shrink: 0; background: transparent; border: none; cursor: pointer;
-    color: var(--muted); font-size: 16px; padding: 4px 8px; border-radius: 4px;
+    color: var(--muted-light); font-size: 14px; padding: 0 4px; border-radius: 3px;
   }
   .note-del:hover { background: #fde4e2; color: #d9534f; }
 
   .notes-empty {
-    text-align: center; padding: 30px 20px; color: var(--muted-light);
-    font-size: 13px;
+    text-align: center; padding: 14px; color: var(--muted-light);
+    font-size: 12px;
   }
+
+  /* Compact collapsed summary (one-liner) */
+  .notes-summary {
+    font-size: 12px; color: var(--muted); display: flex;
+    align-items: center; gap: 6px; flex-wrap: wrap;
+  }
+  .notes-summary .pill {
+    background: var(--cream); padding: 1px 8px; border-radius: 10px;
+    font-size: 11px; color: var(--accent); font-weight: 600;
+  }
+  .notes-summary .pill.urgent { background: #fde4e2; color: #8e2d26; }
 
   @media (max-width: 600px) {
     .note-input-row { grid-template-columns: 1fr; }
@@ -185,32 +202,42 @@
   <div class="salawat">اللهم صلّ على سيدنا محمد ﷺ</div>
 </div>
 
-<!-- MONTHLY NOTES PANEL -->
+<!-- NOTES PANEL (compact, collapsible, with cross-month view) -->
 <div class="notes-wrap">
   <div class="notes-card">
     <div class="notes-head">
       <div class="notes-title">
-        📝 <span>ملاحظات شهر <span id="notesMonthLbl">—</span></span>
+        📝 <span>ملاحظات</span>
         <span class="count" id="notesCount">0</span>
+        <span class="notes-summary" id="notesSummary"></span>
       </div>
-      <div class="notes-filter" id="notesFilter">
-        <button data-f="open" class="active">المفتوحة</button>
-        <button data-f="all">الكل</button>
-        <button data-f="done">المحلولة</button>
+      <div style="display:flex; gap:6px; align-items:center;">
+        <div class="notes-filter" id="notesFilter">
+          <button data-f="open-all" class="active">كل المفتوحة</button>
+          <button data-f="open">هذا الشهر</button>
+          <button data-f="all">الكل (شهر)</button>
+          <button data-f="done">المحلولة (شهر)</button>
+        </div>
+        <button class="notes-toggle-btn" id="notesToggleBtn" title="فتح/إغلاق" onclick="toggleNotes()">▾</button>
       </div>
     </div>
 
-    <div class="note-input-row">
-      <select id="notePriority">
-        <option value="normal">💬 عادية</option>
-        <option value="urgent">🚨 عاجلة</option>
-        <option value="idea">💡 فكرة</option>
-      </select>
-      <input id="noteText" type="text" placeholder="اكتب ملاحظة للشهر الحالي..." onkeypress="if(event.key==='Enter')addNote()">
-      <button onclick="addNote()">+ إضافة</button>
-    </div>
+    <div class="notes-body" id="notesBody">
+      <div class="note-input-row">
+        <select id="notePriority">
+          <option value="normal">💬 عادية</option>
+          <option value="urgent">🚨 عاجلة</option>
+          <option value="idea">💡 فكرة</option>
+        </select>
+        <input id="noteText" type="text" placeholder="اكتب ملاحظة..." onkeypress="if(event.key==='Enter')addNote()">
+        <button onclick="addNote()">+ إضافة</button>
+      </div>
+      <div style="font-size:11px; color:var(--muted); margin-bottom:8px;">
+        <span id="inputMonthHint">الإضافة تذهب لـ <b id="notesMonthLbl">—</b></span>
+      </div>
 
-    <div id="notesList"></div>
+      <div id="notesList"></div>
+    </div>
   </div>
 </div>
 
@@ -219,6 +246,18 @@
     <div class="icon">📋</div>
     <div class="title">التحصيل</div>
     <div class="desc">متابعة التحصيل الشهري من الكفلاء — تابس يوسف/نشوى + بحث شامل + مدفوع مقدماً</div>
+  </a>
+
+  <a href="sadaqat.html" class="tile">
+    <div class="icon">💰</div>
+    <div class="title">سجل الصدقات</div>
+    <div class="desc">تسجيل التبرعات الشهرية لحسابَي يوسف و نشوى — تنعكس تلقائياً في الإقفال</div>
+  </a>
+
+  <a href="sponsors.html" class="tile">
+    <div class="icon">📊</div>
+    <div class="title">قاعدة الكفلاء والسجل</div>
+    <div class="desc">قائمة كاملة بالكفلاء + سجل تاريخي للمدفوعات عبر الأشهر</div>
   </a>
 
   <a href="admin.html" class="tile">
@@ -264,16 +303,41 @@
 initFirebase();
 
 let CURRENT_MONTH = getWorkingMonth();
-let noteFilter = 'open';
-let notesCache = [];
+let noteFilter = 'open-all';   // default: show open notes across ALL months (sticky view)
+let notesByMonth = {};          // { 'YYYY-MM': [notes] }
+let notesPanelOpen = localStorage.getItem('notesOpen') !== '0';  // remember user pref
 
 renderMonthChip('monthChipHolder', (ym) => {
   CURRENT_MONTH = ym;
-  document.getElementById('notesMonthLbl').textContent = arabicMonth(ym);
+  updateMonthLabels();
   loadNotes();
 });
 
-document.getElementById('notesMonthLbl').textContent = arabicMonth(CURRENT_MONTH);
+updateMonthLabels();
+
+function updateMonthLabels() {
+  const lbl = arabicMonth(CURRENT_MONTH);
+  const el = document.getElementById('notesMonthLbl');
+  if (el) el.textContent = lbl;
+  const inputEl = document.getElementById('noteText');
+  if (inputEl) inputEl.placeholder = `اكتب ملاحظة لـ ${lbl}...`;
+}
+
+function toggleNotes() {
+  notesPanelOpen = !notesPanelOpen;
+  const body = document.getElementById('notesBody');
+  const btn = document.getElementById('notesToggleBtn');
+  body.classList.toggle('open', notesPanelOpen);
+  btn.textContent = notesPanelOpen ? '▴' : '▾';
+  localStorage.setItem('notesOpen', notesPanelOpen ? '1' : '0');
+}
+// Initialize visibility on load
+window.addEventListener('DOMContentLoaded', () => {
+  const body = document.getElementById('notesBody');
+  const btn = document.getElementById('notesToggleBtn');
+  if (notesPanelOpen) { body.classList.add('open'); btn.textContent = '▴'; }
+  else { btn.textContent = '▾'; }
+});
 
 // Filter buttons
 document.querySelectorAll('#notesFilter button').forEach(b => {
@@ -285,52 +349,104 @@ document.querySelectorAll('#notesFilter button').forEach(b => {
   };
 });
 
+// Load notes for current month (always) + if cross-month filter, also load recent months
 async function loadNotes() {
-  const snap = await ref(`months/${CURRENT_MONTH}/notes`).once('value');
-  const val = snap.val() || {};
-  notesCache = Object.entries(val).map(([id, n]) => ({id, ...n}));
-  notesCache.sort((a, b) => (b.created_at||0) - (a.created_at||0));
+  // Current month always
+  const currSnap = await ref(`months/${CURRENT_MONTH}/notes`).once('value');
+  notesByMonth[CURRENT_MONTH] = Object.entries(currSnap.val() || {})
+    .map(([id, n]) => ({id, month: CURRENT_MONTH, ...n}));
+
+  // For cross-month "open-all": load last 6 months of notes (keeps query fast)
+  if (noteFilter === 'open-all') {
+    const months = recentMonths(6);
+    await Promise.all(months.map(async ym => {
+      if (ym === CURRENT_MONTH) return;
+      const snap = await ref(`months/${ym}/notes`).once('value');
+      notesByMonth[ym] = Object.entries(snap.val() || {})
+        .map(([id, n]) => ({id, month: ym, ...n}));
+    }));
+  }
   renderNotes();
+}
+
+function recentMonths(n) {
+  // Build last n months (YYYY-MM) ending at CURRENT_MONTH
+  const [y, m] = CURRENT_MONTH.split('-').map(Number);
+  const months = [];
+  for (let i = 0; i < n; i++) {
+    const dm = m - i;
+    const yr = y + Math.floor((dm - 1) / 12);
+    const mo = ((dm - 1) % 12 + 12) % 12 + 1;
+    months.push(`${yr}-${String(mo).padStart(2,'0')}`);
+  }
+  return months;
 }
 
 function renderNotes() {
   const list = document.getElementById('notesList');
-  let items = notesCache.slice();
-  if (noteFilter === 'open') items = items.filter(n => !n.done);
-  if (noteFilter === 'done') items = items.filter(n => n.done);
 
-  // Count unresolved
-  const openCount = notesCache.filter(n => !n.done).length;
-  document.getElementById('notesCount').textContent = openCount;
+  // Aggregate across months based on filter
+  let items = [];
+  if (noteFilter === 'open-all') {
+    // Open notes across all loaded months
+    Object.values(notesByMonth).forEach(arr => arr.forEach(n => { if (!n.done) items.push(n); }));
+  } else {
+    const arr = notesByMonth[CURRENT_MONTH] || [];
+    items = arr.filter(n => {
+      if (noteFilter === 'open') return !n.done;
+      if (noteFilter === 'done') return n.done;
+      return true;
+    });
+  }
+
+  items.sort((a, b) => (b.created_at||0) - (a.created_at||0));
+
+  // Counters: total open across loaded months (if any loaded) else just current
+  const allLoaded = Object.values(notesByMonth).flat();
+  const openAll = allLoaded.filter(n => !n.done).length;
+  const openCurrent = (notesByMonth[CURRENT_MONTH] || []).filter(n => !n.done).length;
+  const urgentOpen = allLoaded.filter(n => !n.done && n.priority === 'urgent').length;
+  document.getElementById('notesCount').textContent = noteFilter === 'open-all' ? openAll : openCurrent;
+
+  // Summary pills next to title (when collapsed, this is what shows at a glance)
+  const summaryEl = document.getElementById('notesSummary');
+  if (summaryEl) {
+    const pills = [];
+    if (urgentOpen > 0) pills.push(`<span class="pill urgent">🚨 ${urgentOpen} عاجلة</span>`);
+    const otherOpen = openAll - urgentOpen;
+    if (otherOpen > 0) pills.push(`<span class="pill">${otherOpen} مفتوحة</span>`);
+    summaryEl.innerHTML = pills.join(' ');
+  }
 
   if (!items.length) {
     list.innerHTML = `<div class="notes-empty">
-      ${noteFilter === 'open'
-        ? '✨ لا توجد ملاحظات مفتوحة — كل شيء على ما يرام'
-        : noteFilter === 'done'
-        ? 'لم يُحل أي ملاحظة بعد'
-        : 'لا توجد ملاحظات لهذا الشهر — أضف أول واحدة بالأعلى'}
+      ${noteFilter === 'open' ? '✨ لا ملاحظات مفتوحة لهذا الشهر' :
+        noteFilter === 'done' ? 'لم يُحل أي ملاحظة بعد' :
+        noteFilter === 'open-all' ? '✨ كل الملاحظات محلولة — ما شاء الله' :
+        'لا ملاحظات لهذا الشهر'}
     </div>`;
     return;
   }
 
+  const esc = (s) => String(s||'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   list.innerHTML = items.map(n => {
     const date = new Date(n.created_at || 0);
-    const dateStr = isNaN(date) ? '' : date.toLocaleDateString('ar-EG', {day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit'});
-    const priorityLabel = n.priority === 'urgent' ? '🚨 عاجلة' :
-                          n.priority === 'idea' ? '💡 فكرة' : '💬 عادية';
-    const esc = (s) => String(s||'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+    const dateStr = isNaN(date) ? '' : date.toLocaleDateString('ar-EG', {day:'2-digit', month:'short'});
+    const priorityLabel = n.priority === 'urgent' ? '🚨' : n.priority === 'idea' ? '💡' : '💬';
+    const showMonthTag = noteFilter === 'open-all' && n.month !== CURRENT_MONTH;
+    const monthLbl = showMonthTag ? `<span class="month-tag">📅 ${arabicMonth(n.month)}</span>` : '';
     return `<div class="note-item ${n.priority||'normal'} ${n.done?'done':''}">
-      <div class="note-check ${n.done?'checked':''}" onclick="toggleDone('${n.id}')">${n.done?'✓':''}</div>
-      <div class="note-body">
+      <div class="note-check ${n.done?'checked':''}" onclick="toggleDone('${n.month}','${n.id}')">${n.done?'✓':''}</div>
+      <div class="note-body-c">
         <div class="note-text">${esc(n.text)}</div>
         <div class="note-meta">
-          <span class="tag ${n.priority||'normal'}">${priorityLabel}</span>
-          ${dateStr?`<span>📅 ${dateStr}</span>`:''}
-          ${n.done && n.resolved_at ? `<span>✓ حُلّت ${new Date(n.resolved_at).toLocaleDateString('ar-EG',{day:'2-digit',month:'short'})}</span>`:''}
+          <span class="tag ${n.priority||'normal'}">${priorityLabel} ${n.priority||'normal'}</span>
+          ${monthLbl}
+          ${dateStr?`<span>${dateStr}</span>`:''}
+          ${n.done && n.resolved_at ? `<span>✓ ${new Date(n.resolved_at).toLocaleDateString('ar-EG',{day:'2-digit',month:'short'})}</span>`:''}
         </div>
       </div>
-      <button class="note-del" onclick="deleteNote('${n.id}')" title="حذف">×</button>
+      <button class="note-del" onclick="deleteNote('${n.month}','${n.id}')" title="حذف">×</button>
     </div>`;
   }).join('');
 }
@@ -342,12 +458,10 @@ async function addNote() {
 
   const id = 'n_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const note = {
-    text,
-    priority,
-    done: false,
-    created_at: Date.now()
+    text, priority, done: false, created_at: Date.now()
   };
   try {
+    // Always add to the ACTIVE month (CURRENT_MONTH)
     await ref(`months/${CURRENT_MONTH}/notes/${id}`).set(note);
     document.getElementById('noteText').value = '';
     document.getElementById('notePriority').value = 'normal';
@@ -357,23 +471,23 @@ async function addNote() {
   }
 }
 
-async function toggleDone(id) {
-  const n = notesCache.find(x => x.id === id);
+async function toggleDone(month, id) {
+  const n = (notesByMonth[month] || []).find(x => x.id === id);
   if (!n) return;
   const newDone = !n.done;
   try {
-    await ref(`months/${CURRENT_MONTH}/notes/${id}/done`).set(newDone);
-    await ref(`months/${CURRENT_MONTH}/notes/${id}/resolved_at`).set(newDone ? Date.now() : null);
+    await ref(`months/${month}/notes/${id}/done`).set(newDone);
+    await ref(`months/${month}/notes/${id}/resolved_at`).set(newDone ? Date.now() : null);
     await loadNotes();
   } catch(e) {
     alert('خطأ: ' + e.message);
   }
 }
 
-async function deleteNote(id) {
+async function deleteNote(month, id) {
   if (!confirm('تأكد من حذف الملاحظة؟')) return;
   try {
-    await ref(`months/${CURRENT_MONTH}/notes/${id}`).remove();
+    await ref(`months/${month}/notes/${id}`).remove();
     await loadNotes();
   } catch(e) {
     alert('خطأ: ' + e.message);

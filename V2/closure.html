@@ -123,20 +123,25 @@
   <div class="step-panel" id="step2">
     <div class="card">
       <h3 style="margin-top:0">ما معاكم من صدقات وزكاة هذا الشهر</h3>
-      <div class="form-row">
-        <div>
-          <label>المبلغ الكلي عند نشوى (صدقات + زكاة)</label>
-          <input type="number" id="nashwa_total" value="0" oninput="recalc()">
-          <div class="text-xs text-muted mt-sm">يشمل: زكاة مال + زكاة فطر + صدقات إضافية</div>
-        </div>
-        <div>
-          <label>الإدخال الثابت للصدقات</label>
-          <input type="number" id="fixed_sadaqat" value="4550" oninput="recalc()">
-          <div class="text-xs text-muted mt-sm">نورا + إجلال + داليا = ٤,٥٥٠</div>
-        </div>
+      <div>
+        <label>المبلغ الكلي عند نشوى (للزكاة فقط)</label>
+        <input type="number" id="nashwa_total" value="0" oninput="recalc()">
+        <div class="text-xs text-muted mt-sm">يشمل: زكاة مال + زكاة فطر + صدقات إضافية. كله يُوزَّع كزكاة.</div>
       </div>
-      <div style="padding:14px;background:var(--warn-light);border-right:4px solid var(--warn);border-radius:var(--r-sm);color:#6d4e00;font-size:13px">
-        المبلغ عند نشوى يُقسَّم تلقائياً في الخطوة التالية: جزء لسد عجز بركة الصدقات + الباقي للزكاة.
+
+      <div style="margin-top:18px;">
+        <label style="display:flex; justify-content:space-between; align-items:center;">
+          <span>المدخلات الثابتة للصدقات (شهرياً من نفس المتبرعين)</span>
+          <button class="btn-small" type="button" onclick="addSadaqatSponsorPrompt()" style="font-size:11px">+ متبرع ثابت</button>
+        </label>
+        <div id="sadaqatSponsorRows" style="display:flex; flex-direction:column; gap:6px; margin-top:8px;"></div>
+        <!-- Hidden field keeps sum for legacy compat -->
+        <input type="hidden" id="fixed_sadaqat" value="4550">
+        <div class="text-xs text-muted mt-sm" id="sadaqatSponsorSumHint">المجموع: ٤,٥٥٠</div>
+      </div>
+
+      <div style="padding:14px;background:var(--warn-light);border-right:4px solid var(--warn);border-radius:var(--r-sm);color:#6d4e00;font-size:13px;margin-top:14px">
+        التغييرات على مبلغ متبرع تُحفظ لهذا الشهر فقط (كـ override). التغيير الدائم يتم من <a href="admin.html" style="color:#6d4e00;text-decoration:underline">إدارة الكفالات</a>.
       </div>
     </div>
     <div class="nav-row">
@@ -470,9 +475,177 @@ function kafalaMonthlyBase(kafala, ym) {
   return (kafala.funding || []).reduce((s, f) => s + (f.amount || 0), 0);
 }
 
+// ========== SADAQAT POOL MODEL ==========
+// The sadaqat pool is a two-sided bucket (Youssef / Nashwa) with a running
+// balance that carries across months. Each month:
+//   Opening (Y,N)  = previous month's closing (persisted at /sadaqat_pool_state)
+// + Inflows (Y,N)  = fixed donors (Nura+Iglal+Dalia → Nashwa) + ledger entries
+// - Outflows        = sadaqat-funded kafalat + 1% Kafr Olw fee (paid Y-first, then N)
+//   Shortfall      = covered by Nashwa's collection (sadaqat_to_pool), added to N inflows
+// = Closing (Y,N)  = carries to next month
+
+let sadaqatLedger = {};         // this month's user-entered inflow entries
+let sadaqatAllocations = {};    // this month's manual outflow entries (spend from pool)
+let sadaqatSponsors = [];       // [{id, name, default}] from /config/sadaqat_sponsors or hardcoded fallback
+let sadaqatSponsorOverrides = {}; // { sponsorId: amountForThisMonth }
+
+const DEFAULT_SADAQAT_SPONSORS = [
+  {id: 'nura', name: 'نورا', default: 1000},
+  {id: 'iglal', name: 'إجلال', default: 1550},
+  {id: 'dalia', name: 'داليا', default: 2000}
+];
+
+async function loadSadaqatSponsors() {
+  try {
+    const snap = await ref('config/sadaqat_sponsors').once('value');
+    const val = snap.val();
+    if (val && Array.isArray(val) && val.length) {
+      sadaqatSponsors = val;
+    } else if (val && typeof val === 'object') {
+      // Stored as object → convert to array
+      sadaqatSponsors = Object.entries(val).map(([id, s]) => ({id, ...s}));
+    } else {
+      sadaqatSponsors = DEFAULT_SADAQAT_SPONSORS.slice();
+    }
+  } catch(e) {
+    sadaqatSponsors = DEFAULT_SADAQAT_SPONSORS.slice();
+  }
+}
+
+async function loadSadaqatSponsorOverrides(ym) {
+  try {
+    const snap = await ref(`months/${ym}/sadaqat_sponsor_amounts`).once('value');
+    sadaqatSponsorOverrides = snap.val() || {};
+  } catch(e) { sadaqatSponsorOverrides = {}; }
+}
+
+function effectiveSponsorAmount(id) {
+  if (sadaqatSponsorOverrides[id] !== undefined) return sadaqatSponsorOverrides[id];
+  const s = sadaqatSponsors.find(x => x.id === id);
+  return s ? (s.default || 0) : 0;
+}
+
+function sumSadaqatSponsors() {
+  return sadaqatSponsors.reduce((s,sp) => s + effectiveSponsorAmount(sp.id), 0);
+}
+let poolState = {               // persisted global state
+  youssef_balance: 0,
+  nashwa_balance: 0,
+  updated_at: null,
+  updated_from_month: null
+};
+let thisMonthClosure = null;    // if this month was already closed, the stored record
+
+async function loadSadaqatLedger(ym) {
+  try {
+    const snap = await ref(`months/${ym}/sadaqat_ledger`).once('value');
+    sadaqatLedger = snap.val() || {};
+  } catch(e) { sadaqatLedger = {}; }
+}
+
+async function loadSadaqatAllocations(ym) {
+  try {
+    const snap = await ref(`months/${ym}/sadaqat_allocations`).once('value');
+    sadaqatAllocations = snap.val() || {};
+  } catch(e) { sadaqatAllocations = {}; }
+}
+
+async function loadPoolState() {
+  try {
+    const snap = await ref('sadaqat_pool_state').once('value');
+    poolState = snap.val() || {youssef_balance: 0, nashwa_balance: 0};
+  } catch(e) { poolState = {youssef_balance: 0, nashwa_balance: 0}; }
+}
+
+async function loadThisMonthClosure(ym) {
+  try {
+    const snap = await ref(`months/${ym}/sadaqat_closure`).once('value');
+    thisMonthClosure = snap.val() || null;
+  } catch(e) { thisMonthClosure = null; }
+}
+
+function ledgerPoolTotal(pool) {
+  return Object.values(sadaqatLedger || {})
+    .filter(e => e && e.pool === pool)
+    .reduce((s,e) => s + (e.amount || 0), 0);
+}
+
+function allocationsPoolTotal(pool) {
+  return Object.values(sadaqatAllocations || {})
+    .filter(a => a && a.pool === pool)
+    .reduce((s,a) => s + (a.amount || 0), 0);
+}
+
+// Pure function — computes the full pool math for a given month.
+// Pool CAN go negative on Nashwa's side (per Youssef's model: deficit covered
+// by future donations; no automatic top-up from Nashwa's kafala collection).
+// Y-first deduction: outflows deplete Y pool fully, then N pool, N may go -ve.
+function computePoolClosure({openingY, openingN}) {
+  const inflowsY = ledgerPoolTotal('youssef');
+  const inflowsN = ledgerPoolTotal('nashwa') + (state.fixed_sadaqat || 0);
+
+  // Manual allocations (spend from pool) are explicit per-side outflows.
+  // They go out of the specific side the user chose.
+  const allocY = allocationsPoolTotal('youssef');
+  const allocN = allocationsPoolTotal('nashwa');
+
+  // Monthly outflows (sadaqat kafalat + kafr fee) deplete Y-first then N.
+  const monthlyOutflows = sadaqatPoolOutput(CURRENT_MONTH);
+
+  // Side-balance after: opening + inflows - direct_allocation = available for monthly
+  const availableY = openingY + inflowsY - allocY;
+  const deductedY = Math.min(availableY, monthlyOutflows);
+  const remainingAfterY = monthlyOutflows - deductedY;
+
+  // N takes the rest — NO cap, allow negative balance (debt covered by future donations)
+  const availableN = openingN + inflowsN - allocN;
+  const deductedN = remainingAfterY;
+
+  const closingY = availableY - deductedY;
+  const closingN = availableN - deductedN;
+
+  // Fee attribution for display in transfer plan — proportional to monthly deductions
+  const fee = kafrOlwFeeAmount();
+  let feeFromY = 0, feeFromN = 0;
+  if (monthlyOutflows > 0 && fee > 0) {
+    feeFromY = Math.round((deductedY / monthlyOutflows) * fee);
+    feeFromN = fee - feeFromY;
+  }
+
+  return {
+    openingY, openingN,
+    inflowsY, inflowsN, fixedSadaqatIn: (state.fixed_sadaqat || 0),
+    allocY, allocN,
+    monthlyOutflows,
+    outflows: monthlyOutflows + allocY + allocN, // total outflows (monthly + manual)
+    deductedY, deductedN,
+    nashwaTopup: 0,  // deprecated
+    closingY, closingN,
+    deficit: 0,
+    debt: Math.max(0, -closingN),
+    fee, feeFromY, feeFromN
+  };
+}
+
+// Compute the 1% Kafr Olw wallet fee for current month.
+// Model: treat the fee as a "virtual recipient" that takes from the sadaqat pool.
+// So kafeels DO NOT bear it, the pool does.
+function kafrOlwFeeAmount() {
+  if (!state.include_fee) return 0;
+  // Use raw area total (independent of Youssef/Nashwa split)
+  const effective = effectiveKafalat();
+  let kafrTotal = 0;
+  Object.values(effective).forEach(k => {
+    if (k.status !== 'active') return;
+    if (k.area !== 'كفر_علو') return;
+    kafrTotal += (k.funding || []).reduce((s,f) => s + (f.amount||0), 0);
+  });
+  return Math.round(kafrTotal * 0.01);
+}
+
 function sadaqatPoolOutput(ym) {
-  // Disbursement: sum ALL sadaqat-funded amounts. Prepaid status only matters for
-  // collection (where to get the money from this month), not for disbursement.
+  // Pool disbursement = sadaqat-funded kafalat + 1% kafr fee (if enabled).
+  // The fee is modeled as a recipient of a sadaqa from the pool — not a transfer-line cost.
   const effective = effectiveKafalat();
   let total = 0;
   Object.values(effective).forEach(k => {
@@ -483,19 +656,43 @@ function sadaqatPoolOutput(ym) {
       }
     });
   });
+  total += kafrOlwFeeAmount();  // fee is a pool recipient
   return total;
 }
 
-function recalc() {
+async function recalc() {
+  await Promise.all([
+    loadSadaqatLedger(CURRENT_MONTH),
+    loadSadaqatAllocations(CURRENT_MONTH),
+    loadPoolState(),
+    loadThisMonthClosure(CURRENT_MONTH),
+    loadSadaqatSponsors(),
+    loadSadaqatSponsorOverrides(CURRENT_MONTH)
+  ]);
+  // Render sponsor rows and recompute fixed_sadaqat from sum
+  renderSadaqatSponsorRows();
+
   state.nashwa_total = parseFloat(document.getElementById('nashwa_total').value) || 0;
   state.fixed_sadaqat = parseFloat(document.getElementById('fixed_sadaqat').value) || 0;
   state.zakat_share = parseFloat(document.getElementById('zakat_share').value) || 300;
   state.include_fee = document.getElementById('include_fee').checked;
 
-  const output = sadaqatPoolOutput(CURRENT_MONTH);
-  const shortage = Math.max(0, output - state.fixed_sadaqat);
-  state.sadaqat_to_pool = Math.min(shortage, state.nashwa_total);
-  state.zakat_remaining = state.nashwa_total - state.sadaqat_to_pool;
+  // Opening balances: previous closing. If this month was already closed, we must
+  // show the SAME opening used then (= pool_state minus this month's effect).
+  // Otherwise opening = current pool_state.
+  let openingY, openingN;
+  if (thisMonthClosure) {
+    // Reclosure: reverse this month's prior effect to get its original opening
+    openingY = thisMonthClosure.openingY;
+    openingN = thisMonthClosure.openingN;
+  } else {
+    openingY = poolState.youssef_balance || 0;
+    openingN = poolState.nashwa_balance || 0;
+  }
+
+  state.pool = computePoolClosure({openingY, openingN});
+  state.sadaqat_to_pool = 0;  // deprecated — pool handles its own balance; nashwa_total is purely for zakat
+  state.zakat_remaining = state.nashwa_total;
 
   renderStep3();
   renderStep4();
@@ -670,33 +867,93 @@ function renderStep1() {
 }
 
 function renderStep3() {
-  const output = sadaqatPoolOutput(CURRENT_MONTH);
-  const totalIn = state.fixed_sadaqat + (state.sadaqat_to_pool||0);
-  const diff = totalIn - output;
+  const feeInPool = kafrOlwFeeAmount();
+  const p = state.pool || {openingY:0, openingN:0, inflowsY:0, inflowsN:0, fixedSadaqatIn:0, outflows:0, deductedY:0, deductedN:0, nashwaTopup:0, closingY:0, closingN:0, deficit:0};
+  const sadaqatKafalat = p.outflows - feeInPool;
+  const totalIn = p.openingY + p.openingN + p.inflowsY + p.inflowsN + p.nashwaTopup;
+  const diff = totalIn - p.outflows;
+
+  const closedBadge = thisMonthClosure
+    ? `<div class="text-xs" style="background:#fff3cd;color:#664d00;padding:6px 10px;border-radius:4px;margin-bottom:10px">⚠️ هذا الشهر مُقفَل سابقاً — الأرقام تعكس الحالة الحالية؛ إعادة الإقفال تُحدِّث رصيد البركة.</div>`
+    : '';
+
+  const fmtSigned = (n) => n < 0 ? `(${fmt(-n)}−)` : fmt(n);
+  const closingTotal = p.closingY + p.closingN;
+
+  const hasAlloc = (p.allocY + p.allocN) > 0;
+
+  const tableRows = `
+    <tr><td style="font-weight:600">رصيد افتتاحي (من الشهر السابق)</td>
+        <td class="font-mono" style="color:#3b82f6">${fmtSigned(p.openingY)}</td>
+        <td class="font-mono" style="color:#a855f7">${fmtSigned(p.openingN)}</td>
+        <td class="font-mono">${fmtSigned(p.openingY + p.openingN)}</td></tr>
+    <tr><td>+ مدخلات الشهر (سجل + ثابت)</td>
+        <td class="font-mono" style="color:#3b82f6">${fmt(p.inflowsY)}</td>
+        <td class="font-mono" style="color:#a855f7">${fmt(p.inflowsN)}
+          <div class="text-xs text-muted">(ثابت ${fmt(p.fixedSadaqatIn)} + سجل ${fmt(p.inflowsN - p.fixedSadaqatIn)})</div>
+        </td>
+        <td class="font-mono">${fmt(p.inflowsY + p.inflowsN)}</td></tr>
+    ${hasAlloc ? `
+    <tr style="color:var(--danger)">
+      <td>− صرف يدوي (من <a href="sadaqat.html" style="color:var(--danger);text-decoration:underline">سجل الصرف</a>)</td>
+      <td class="font-mono">${fmt(p.allocY)}</td>
+      <td class="font-mono">${fmt(p.allocN)}</td>
+      <td class="font-mono">${fmt(p.allocY + p.allocN)}</td>
+    </tr>` : ''}
+    <tr style="background:var(--cream-deep);font-weight:600">
+      <td>= متاح قبل مصروفات الإقفال</td>
+      <td class="font-mono" style="color:#3b82f6">${fmtSigned(p.openingY + p.inflowsY - p.allocY)}</td>
+      <td class="font-mono" style="color:#a855f7">${fmtSigned(p.openingN + p.inflowsN - p.allocN)}</td>
+      <td class="font-mono">${fmtSigned(p.openingY + p.inflowsY + p.openingN + p.inflowsN - p.allocY - p.allocN)}</td>
+    </tr>
+    <tr style="color:var(--danger)">
+      <td>− مصروفات الإقفال (يوسف أولاً، ثم نشوى)</td>
+      <td class="font-mono">${fmt(p.deductedY)}</td>
+      <td class="font-mono">${fmt(p.deductedN)}</td>
+      <td class="font-mono"><b>${fmt(p.monthlyOutflows)}</b>
+        <div class="text-xs text-muted">كفالات ${fmt(sadaqatKafalat)}${feeInPool>0?` + رسوم ${fmt(feeInPool)}`:''}</div>
+      </td>
+    </tr>
+    <tr style="background:var(--accent);color:#fff;font-weight:700">
+      <td>= رصيد ختامي (ينتقل للشهر القادم)</td>
+      <td class="font-mono">${fmtSigned(p.closingY)}</td>
+      <td class="font-mono">${fmtSigned(p.closingN)}</td>
+      <td class="font-mono">${fmtSigned(closingTotal)}</td>
+    </tr>`;
+
+  let balanceBanner;
+  if (p.debt > 0) {
+    balanceBanner = `<div style="padding:14px 18px;background:#fff3cd;border-right:4px solid #d97706;border-radius:var(--r);color:#664d00;font-weight:600;margin-top:10px">
+      ⚠️ البركة بالسالب على طرف نشوى: <b>${fmt(p.debt)}</b> جنيه — مغطاة فعلياً من جيبها هذا الشهر. التبرعات القادمة تسد هذا العجز أولاً.
+    </div>`;
+  } else if (closingTotal > 0) {
+    balanceBanner = `<div style="padding:12px 16px;background:var(--success-light);border-right:4px solid var(--success);border-radius:var(--r);color:var(--success);font-weight:600;margin-top:10px">
+      ✓ فائض في البركة: ${fmt(closingTotal)} ج ينتقل للشهر القادم (يوسف ${fmt(p.closingY)} · نشوى ${fmt(p.closingN)})
+    </div>`;
+  } else {
+    balanceBanner = `<div style="padding:12px 16px;background:var(--cream-deep);border-radius:var(--r);color:var(--muted);margin-top:10px">
+      البركة مغطاة بالكامل ولا يوجد فائض.
+    </div>`;
+  }
+  const deficitBanner = balanceBanner;
+
+  const noLedger = Object.keys(sadaqatLedger).length === 0;
 
   document.getElementById('sadaqatPool').innerHTML = `
-    <div class="pool-flow">
-      <div style="text-align:center">
-        <div class="text-xs text-muted" style="margin-bottom:4px">المخرجات (البركة تحتاج)</div>
-        <div style="font-size:30px;font-weight:800;color:var(--accent)" class="font-mono">${fmt(output)}</div>
-        <div class="text-xs text-muted">مجموع كفالات مصدر="صدقات"</div>
-      </div>
-      <div class="pool-arrow">⬇</div>
-      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;width:100%">
-        <div class="stat"><div class="label">إدخال ثابت</div><div class="value">${fmt(state.fixed_sadaqat)}</div><div class="sub">نورا + إجلال + داليا</div></div>
-        <div class="stat"><div class="label">من مبلغ نشوى</div><div class="value">${fmt(state.sadaqat_to_pool||0)}</div><div class="sub">لسد العجز</div></div>
-        <div class="stat stat-accent"><div class="label">إجمالي المدخلات</div><div class="value">${fmt(totalIn)}</div></div>
-      </div>
-      <div class="pool-arrow">⬇</div>
-      ${diff >= 0 ?
-        `<div style="padding:16px 20px;background:var(--success-light);border-right:4px solid var(--success);border-radius:var(--r);color:var(--success);font-weight:600">
-          ✓ البركة مغطاة ${diff>0?`(فائض ${fmt(diff)})`:''}
-        </div>` :
-        `<div style="padding:16px 20px;background:var(--warn-light);border-right:4px solid var(--warn);border-radius:var(--r);color:#6d4e00;font-weight:600">
-          ⚠️ عجز بمقدار ${fmt(-diff)} - مبلغ نشوى غير كافي
-        </div>`
-      }
-    </div>
+    ${closedBadge}
+    <table style="width:100%;border-collapse:collapse;font-size:14px">
+      <thead>
+        <tr style="background:var(--cream);text-align:right">
+          <th style="padding:10px;text-align:right"></th>
+          <th style="padding:10px;color:#3b82f6">🧑‍💼 يوسف</th>
+          <th style="padding:10px;color:#a855f7">👩 نشوى</th>
+          <th style="padding:10px">الإجمالي</th>
+        </tr>
+      </thead>
+      <tbody>${tableRows}</tbody>
+    </table>
+    ${deficitBanner}
+    ${noLedger ? `<div class="text-xs text-muted" style="text-align:center;margin-top:10px">💡 لم تسجّل قيود صدقات هذا الشهر — <a href="sadaqat.html">سجّل من هنا</a></div>` : `<div class="text-xs" style="text-align:center;margin-top:10px"><a href="sadaqat.html">عرض/تعديل قيود الشهر ↗</a></div>`}
     <div class="card card-tight mt" style="background:var(--cream-deep)">
       <div class="text-sm"><b>الباقي للزكاة:</b> <span class="font-mono" style="font-size:18px;color:var(--accent)">${fmt(state.zakat_remaining||0)}</span> جنيه</div>
     </div>
@@ -884,6 +1141,12 @@ function renderStep5() {
   const {areas} = computeAreaTotals();
   const order = ['الصف','كفر_علو','المعصرة','أماكن_أخرى'];
 
+  // Fee attribution: 1% of Kafr Olw goes TO Kafr Olw (as pool-funded addition),
+  // physically split between Y and N by their proportional pool deductions.
+  const fee = state.include_fee ? kafrOlwFeeAmount() : 0;
+  const feeFromY = state.pool ? state.pool.feeFromY : 0;
+  const feeFromN = fee - feeFromY;
+
   let html = `<div class="area-row header">
     <div>المنطقة</div><div>الإجمالي</div><div>نصيب يوسف</div><div>نصيب نشوى</div>
   </div>`;
@@ -891,31 +1154,39 @@ function renderStep5() {
   let yousTotal=0, nashTotal=0, grand=0;
   order.forEach(a => {
     const d = areas[a] || {base:0, oneoff:0, zakat:0, total:0};
-    const yous = state.youssef_by_area[a] || 0;
-    const nash = Math.max(0, d.total - yous);
-    yousTotal += yous; nashTotal += nash; grand += d.total;
+    let yous = state.youssef_by_area[a] || 0;
+    let nash = Math.max(0, d.total - yous);
+    let total = d.total;
+    let feeNote = '';
+
+    // Add the 1% fee to Kafr Olw area (funded by pool, physical split Y/N proportional)
+    if (a === 'كفر_علو' && fee > 0) {
+      total += fee;
+      yous += feeFromY;
+      nash += feeFromN;
+      feeNote = `<div class="text-xs" style="color:#664d00">+ ١٪ رسوم (${fmt(fee)}) من البركة — يوسف يبعت ${fmt(feeFromY)} + نشوى تخصم ${fmt(feeFromN)}</div>`;
+    }
+
+    yousTotal += yous; nashTotal += nash; grand += total;
     html += `<div class="area-row">
       <div>
         <b>${areaDisplay(a)}</b>
         <div class="text-xs text-muted">أساسي ${fmt(d.base)} + زيادات ${fmt(d.oneoff)} + زكاة ${fmt(d.zakat)}</div>
+        ${feeNote}
       </div>
-      <div class="font-mono"><b>${fmt(d.total)}</b></div>
-      <div><input type="number" value="${yous}" data-area="${a}" oninput="updateYous(this)"></div>
+      <div class="font-mono"><b>${fmt(total)}</b></div>
+      <div>${a === 'كفر_علو' && feeFromY > 0
+        ? `<input type="number" value="${state.youssef_by_area[a]||0}" data-area="${a}" oninput="updateYous(this)"><div class="text-xs text-muted">+ ${fmt(feeFromY)} من البركة</div>`
+        : `<input type="number" value="${yous}" data-area="${a}" oninput="updateYous(this)">`}
+      </div>
       <div class="font-mono">${fmt(nash)}</div>
     </div>`;
   });
 
-  // Fee for Kafr Olw
-  let feeHtml = '', feeAmount = 0;
+  // Fee summary note
+  let feeHtml = '';
   if (state.include_fee) {
-    const kafrTotal = (areas['كفر_علو']?.total) || 0;
-    feeAmount = Math.round(kafrTotal * 0.01);
-    const yousKafr = state.youssef_by_area['كفر_علو']||0;
-    const nashKafr = Math.max(0, kafrTotal - yousKafr);
-    yousTotal += Math.round(yousKafr*0.01);
-    nashTotal += Math.round(nashKafr*0.01);
-    grand += feeAmount;
-    feeHtml = `<div>+${fmt(feeAmount)} جنيه (يوسف ${fmt(Math.round(yousKafr*0.01))} + نشوى ${fmt(Math.round(nashKafr*0.01))})</div>`;
+    feeHtml = `<div>رسوم ١٪ كفر علو: <b>${fmt(fee)}</b> جنيه <span class="text-xs text-muted">(من البركة — مُضافة إلى تحويل كفر علو: يوسف ${fmt(feeFromY)} + نشوى ${fmt(feeFromN)})</span></div>`;
   } else {
     feeHtml = `<div>بدون إضافة رسوم</div>`;
   }
@@ -1041,31 +1312,41 @@ function clearAllocation() {
 function renderStep6() {
   const {areas} = computeAreaTotals();
   const order = ['الصف','كفر_علو','المعصرة','أماكن_أخرى'];
+
+  // Fee attribution for Kafr Olw (same math as renderStep5)
+  const fee = state.include_fee ? kafrOlwFeeAmount() : 0;
+  const feeFromY = state.pool ? state.pool.feeFromY : 0;
+  const feeFromN = fee - feeFromY;
+
   let yousTotal=0, nashTotal=0, grand=0;
   const rows = order.map(a => {
     const d = areas[a] || {total:0};
-    const yous = state.youssef_by_area[a]||0;
-    const nash = Math.max(0, d.total - yous);
-    yousTotal += yous; nashTotal += nash; grand += d.total;
-    return `<tr><td><b>${areaDisplay(a)}</b></td><td class="font-mono">${fmt(d.total)}</td><td class="font-mono">${fmt(yous)}</td><td class="font-mono">${fmt(nash)}</td></tr>`;
+    let yous = state.youssef_by_area[a]||0;
+    let nash = Math.max(0, d.total - yous);
+    let total = d.total;
+    let areaLabel = `<b>${areaDisplay(a)}</b>`;
+
+    if (a === 'كفر_علو' && fee > 0) {
+      total += fee;
+      yous += feeFromY;
+      nash += feeFromN;
+      areaLabel += `<div class="text-xs" style="color:#664d00">+ ١٪ (${fmt(fee)}) من البركة</div>`;
+    }
+
+    yousTotal += yous; nashTotal += nash; grand += total;
+    return `<tr><td>${areaLabel}</td><td class="font-mono">${fmt(total)}</td><td class="font-mono">${fmt(yous)}</td><td class="font-mono">${fmt(nash)}</td></tr>`;
   }).join('');
 
-  let feeRow = '';
-  if (state.include_fee) {
-    const kafrTotal = areas['كفر_علو']?.total || 0;
-    const fee = Math.round(kafrTotal*0.01);
-    const yousKafr = state.youssef_by_area['كفر_علو']||0;
-    const nashFee = Math.round(Math.max(0, kafrTotal-yousKafr)*0.01);
-    const yousFee = Math.round(yousKafr*0.01);
-    yousTotal += yousFee; nashTotal += nashFee; grand += fee;
-    feeRow = `<tr style="background:var(--cream-deep)"><td><b>رسوم ١٪ كفر علو</b></td><td class="font-mono">${fmt(fee)}</td><td class="font-mono">${fmt(yousFee)}</td><td class="font-mono">${fmt(nashFee)}</td></tr>`;
-  }
-
   const zakatUsed = Object.values(state.zakat_distribution||{}).reduce((a,b)=>a+b,0);
+  const poolClosing = state.pool ? (state.pool.closingY + state.pool.closingN) : 0;
+  const poolDebt = state.pool ? state.pool.debt : 0;
+  const poolSummary = state.pool
+    ? `<div>• بركة الصدقات — ختامي: يوسف <b>${fmt(state.pool.closingY)}</b> · نشوى <b>${state.pool.closingN < 0 ? '(' + fmt(-state.pool.closingN) + '−)' : fmt(state.pool.closingN)}</b> ${poolDebt > 0 ? `· <span style="color:#d97706">عجز ${fmt(poolDebt)}</span>` : ''}</div>`
+    : '';
 
   document.getElementById('finalReview').innerHTML = `<table>
     <thead><tr><th>المنطقة</th><th>الإجمالي</th><th>يوسف</th><th>نشوى</th></tr></thead>
-    <tbody>${rows}${feeRow}
+    <tbody>${rows}
       <tr style="background:var(--accent);color:#fff;font-weight:700">
         <td>الإجمالي</td>
         <td class="font-mono">${fmt(grand)}</td>
@@ -1076,7 +1357,7 @@ function renderStep6() {
     <div class="mt text-sm text-muted">
       <div>• الشهر: <b>${arabicMonth(CURRENT_MONTH)}</b></div>
       <div>• تعديلات دائمة فوراً: <b>${monthAudit.length}</b> · زيادات وقتية للإقفال: <b>${pendingEdits.length}</b></div>
-      <div>• من مبلغ نشوى للصدقات: <b>${fmt(state.sadaqat_to_pool||0)}</b></div>
+      ${poolSummary}
       <div>• الزكاة الموزعة: <b>${fmt(zakatUsed)}</b> على <b>${Object.keys(state.zakat_distribution||{}).length}</b> أم</div>
     </div>
   `;
@@ -1461,19 +1742,40 @@ function renderStep8() {
   const grandAdj = Object.values(adj).reduce((s,v) => s + v, 0);
   const totalExcluded = ['الصف','كفر_علو','المعصرة','أماكن_أخرى'].reduce((s,a) => s + getExcluded(a).size, 0);
 
-  // Youssef / Nashwa split from state
-  const yousTotal = Object.values(state.youssef_by_area||{}).reduce((a,b)=>a+b,0);
-  const nashTotal = grandAdj - yousTotal;
+  // Fee attribution (same math as renderStep5/Step6/closeMonth)
+  const feeAmount = state.include_fee ? kafrOlwFeeAmount() : 0;
+  const feeFromY = state.pool ? state.pool.feeFromY : 0;
+  const feeFromN = feeAmount - feeFromY;
 
-  // Nashwa message
-  // Per-area breakdown: who pays what (based on step 5 "خطة التحويل")
+  // Add fee to Kafr Olw area total for the message
+  const adjWithFee = {...adj};
+  if (feeAmount > 0) adjWithFee['كفر_علو'] = (adjWithFee['كفر_علو']||0) + feeAmount;
+  const grandAdjWithFee = Object.values(adjWithFee).reduce((s,v)=>s+v,0);
+
+  // Youssef / Nashwa split including fee split on Kafr Olw
   const yByA = state.youssef_by_area || {};
+  let yousTotal = 0, nashTotal = 0;
+  ['الصف','كفر_علو','المعصرة','أماكن_أخرى'].forEach(a => {
+    let yShare = Math.min(yByA[a]||0, adj[a]);
+    let nShare = Math.max(0, adj[a] - yShare);
+    if (a === 'كفر_علو' && feeAmount > 0) {
+      yShare += feeFromY; nShare += feeFromN;
+    }
+    yousTotal += yShare; nashTotal += nShare;
+  });
+
+  // Per-area breakdown: who pays what (based on step 5 "خطة التحويل")
   let areaLines = '';
   ['الصف','كفر_علو','المعصرة','أماكن_أخرى'].forEach(a => {
-    if (!adj[a]) return;
-    const yShare = Math.min(yByA[a]||0, adj[a]);
-    const nShare = Math.max(0, adj[a] - yShare);
-    let line = `• *${areaDisplay(a)}*: ${fmt(adj[a])}`;
+    if (!adjWithFee[a]) return;
+    let yShare = Math.min(yByA[a]||0, adj[a]);
+    let nShare = Math.max(0, adj[a] - yShare);
+    let feeNote = '';
+    if (a === 'كفر_علو' && feeAmount > 0) {
+      yShare += feeFromY; nShare += feeFromN;
+      feeNote = `\n   ↳ _منها ${fmt(feeAmount)} رسوم ١٪ من البركة (يوسف ${fmt(feeFromY)} + نشوى ${fmt(feeFromN)})_`;
+    }
+    let line = `• *${areaDisplay(a)}*: ${fmt(adjWithFee[a])}`;
     if (yShare > 0 && nShare > 0) {
       line += `\n   ↳ نشوى: ${fmt(nShare)} · يوسف: ${fmt(yShare)}`;
     } else if (yShare > 0) {
@@ -1481,31 +1783,34 @@ function renderStep8() {
     } else {
       line += `\n   ↳ نشوى: ${fmt(nShare)}`;
     }
-    areaLines += line + '\n';
+    areaLines += line + feeNote + '\n';
   });
-  const kafrFee = state.include_fee
-    ? `\n+ ${fmt(Math.round((adj['كفر_علو']||0) * 0.01))} رسوم ١٪ كفر علو\n`
-    : '';
+  const kafrFee = ''; // now baked into Kafr Olw line itself
   const zakatUsed = Object.values(state.zakat_distribution||{}).reduce((a,b)=>a+b,0);
   const zakatRecipients = Object.keys(state.zakat_distribution||{}).length;
   const editsSummary = (monthAudit.length || pendingEdits.length)
     ? `\n*تعديلات الشهر:*\n${monthAudit.length} دائم + ${pendingEdits.length} وقتي`
     : '';
 
+  const signN = (n) => n < 0 ? `(${fmt(-n)}−)` : fmt(n);
+
   const nashwaMsg = `*السلام عليكم ورحمة الله وبركاته*
 *ملخص ${arabicMonth(CURRENT_MONTH)}*
 
 ━━━━━━━━━━━━━━
 *خطة التحويل* 📊
-${areaLines}${kafrFee}
-الإجمالي الكلي: *${fmt(grandAdj)}*
+${areaLines}
+الإجمالي الكلي: *${fmt(grandAdjWithFee)}*
 نصيب نشوى: *${fmt(nashTotal)}*
 نصيب يوسف: *${fmt(yousTotal)}*
 
 ━━━━━━━━━━━━━━
-*بركة الصدقات* 🤲
-المدخلات الثابتة: ${fmt(state.fixed_sadaqat||4550)}
-من مبلغ نشوى للصدقات: ${fmt(state.sadaqat_to_pool||0)}
+*بركة الصدقات* 🤲${state.pool ? `
+رصيد افتتاحي: يوسف ${signN(state.pool.openingY)} · نشوى ${signN(state.pool.openingN)}
+مدخلات الشهر: يوسف ${fmt(state.pool.inflowsY)} · نشوى ${fmt(state.pool.inflowsN)} (ثابت ${fmt(state.pool.fixedSadaqatIn)} + سجل)
+مصروفات: ${fmt(state.pool.outflows)} (يوسف ${fmt(state.pool.deductedY)} + نشوى ${fmt(state.pool.deductedN)})
+*رصيد ختامي ينتقل:* يوسف ${signN(state.pool.closingY)} · نشوى ${signN(state.pool.closingN)}${state.pool.debt > 0 ? `
+_ملحوظة: عجز بقيمة ${fmt(state.pool.debt)} ج على طرف نشوى — تسده التبرعات القادمة_` : ''}` : ''}
 
 *الزكاة* 💰
 المتاح للتوزيع: ${fmt(state.zakat_remaining||0)}
@@ -1515,13 +1820,15 @@ ${editsSummary}
 ━━━━━━━━━━━━━━
 جزاكم الله خيراً 🌸`;
 
-  // Per-sheikh messages
+  // Per-sheikh messages — Kafr Olw gets the 1% fee added
   const sheikhMsgs = ['الصف','كفر_علو','المعصرة','أماكن_أخرى'].map(a => {
-    if (!adj[a]) return '';
+    if (!adjWithFee[a]) return '';
+    const feeNote = (a === 'كفر_علو' && feeAmount > 0)
+      ? `\n(منها *${fmt(feeAmount)}* ج رسوم ١٪ من بركة الصدقات)` : '';
     const msg = `*السلام عليكم ورحمة الله*
 *ملخص ${arabicMonth(CURRENT_MONTH)} - منطقة ${areaDisplay(a)}*
 
-إجمالي المنطقة: *${fmt(adj[a])}* جنيه
+إجمالي المنطقة: *${fmt(adjWithFee[a])}* جنيه${feeNote}
 
 جزاكم الله خيراً 🌸`;
     return {area: a, msg};
@@ -1585,6 +1892,97 @@ function goStep(n) {
   window.scrollTo(0,0);
 }
 
+// ─── Sadaqat sponsor rows (Nura/Iglal/Dalia + any custom) ───
+function renderSadaqatSponsorRows() {
+  const container = document.getElementById('sadaqatSponsorRows');
+  if (!container) return;
+  container.innerHTML = sadaqatSponsors.map(s => {
+    const amount = effectiveSponsorAmount(s.id);
+    const isOverridden = sadaqatSponsorOverrides[s.id] !== undefined && sadaqatSponsorOverrides[s.id] !== s.default;
+    return `<div style="display:grid; grid-template-columns: 1fr 120px auto auto; gap:6px; align-items:center; padding:6px 8px; background:#fafbf7; border-radius:4px;">
+      <div style="font-weight:600; font-size:13px">${s.name}</div>
+      <input type="number" value="${amount}" min="0" step="1"
+        onchange="setSponsorOverride('${s.id}', this.value)"
+        style="padding:5px 8px; font-size:13px; border:1px solid var(--border); border-radius:4px; font-family:inherit;">
+      <div style="font-size:11px; color:var(--muted); min-width:70px">
+        ${isOverridden ? `<span style="color:#d97706">◉ محدَّث لهذا الشهر</span>` : `افتراضي: ${fmt(s.default)}`}
+      </div>
+      <div style="display:flex; gap:4px;">
+        ${isOverridden ? `<button type="button" class="btn-small" onclick="resetSponsorOverride('${s.id}')" style="font-size:10px;padding:3px 6px" title="إرجاع للافتراضي">↺</button>` : ''}
+        <button type="button" class="btn-small" onclick="removeSponsor('${s.id}')" style="font-size:10px;padding:3px 6px;color:var(--danger)" title="حذف المتبرع نهائياً">×</button>
+      </div>
+    </div>`;
+  }).join('');
+  // Update sum hint + hidden field
+  const sum = sumSadaqatSponsors();
+  document.getElementById('sadaqatSponsorSumHint').innerHTML = `المجموع: <b>${fmt(sum)}</b> جنيه`;
+  document.getElementById('fixed_sadaqat').value = sum;
+}
+
+async function setSponsorOverride(id, value) {
+  const amount = parseFloat(value) || 0;
+  const sp = sadaqatSponsors.find(x => x.id === id);
+  if (!sp) return;
+  // If amount equals default, remove the override (keep storage clean)
+  if (amount === sp.default) {
+    delete sadaqatSponsorOverrides[id];
+    await ref(`months/${CURRENT_MONTH}/sadaqat_sponsor_amounts/${id}`).remove();
+  } else {
+    sadaqatSponsorOverrides[id] = amount;
+    await ref(`months/${CURRENT_MONTH}/sadaqat_sponsor_amounts/${id}`).set(amount);
+  }
+  await auditLog('sadaqat_sponsor_override', `months/${CURRENT_MONTH}/sadaqat_sponsor_amounts/${id}`, {id, default: sp.default}, {amount});
+  renderSadaqatSponsorRows();
+  recalc();
+}
+
+async function resetSponsorOverride(id) {
+  delete sadaqatSponsorOverrides[id];
+  await ref(`months/${CURRENT_MONTH}/sadaqat_sponsor_amounts/${id}`).remove();
+  await auditLog('sadaqat_sponsor_reset', `months/${CURRENT_MONTH}/sadaqat_sponsor_amounts/${id}`, null, null);
+  renderSadaqatSponsorRows();
+  recalc();
+}
+
+async function addSadaqatSponsorPrompt() {
+  const name = prompt('اسم المتبرع الثابت:');
+  if (!name || !name.trim()) return;
+  const amountStr = prompt(`المبلغ الافتراضي الشهري لـ ${name.trim()} (جنيه):`);
+  const amount = parseFloat(amountStr);
+  if (!amount || amount <= 0) { toast('مبلغ غير صالح', 'error'); return; }
+  const id = name.trim().replace(/\s+/g, '_').slice(0, 20) + '_' + Date.now().toString(36).slice(-4);
+  const newSponsor = {id, name: name.trim(), default: amount};
+  sadaqatSponsors.push(newSponsor);
+  await ref('config/sadaqat_sponsors').set(sadaqatSponsors);
+  await auditLog('sadaqat_sponsor_add', `config/sadaqat_sponsors/${id}`, null, newSponsor);
+  toast(`✓ أُضيف متبرع ${newSponsor.name}`, 'success');
+  renderSadaqatSponsorRows();
+  recalc();
+}
+
+async function removeSponsor(id) {
+  const sp = sadaqatSponsors.find(x => x.id === id);
+  if (!sp) return;
+  const ok = await confirmImpact({
+    title: 'حذف متبرع ثابت',
+    message: `سيُحذف ${sp.name} نهائياً من قائمة المتبرعين الثابتين. لن يظهر في الشهور القادمة.`,
+    impact: [
+      `المبلغ الافتراضي الحالي: <b>${fmt(sp.default)}</b> جنيه`,
+      `الشهور السابقة لن تتأثر (القيم محفوظة في snapshot لكل إقفال)`
+    ],
+    danger: true
+  });
+  if (!ok) return;
+  sadaqatSponsors = sadaqatSponsors.filter(x => x.id !== id);
+  delete sadaqatSponsorOverrides[id];
+  await ref('config/sadaqat_sponsors').set(sadaqatSponsors);
+  await ref(`months/${CURRENT_MONTH}/sadaqat_sponsor_amounts/${id}`).remove();
+  await auditLog('sadaqat_sponsor_remove', `config/sadaqat_sponsors/${id}`, sp, null);
+  toast(`✓ حُذف ${sp.name}`, 'success');
+  renderSadaqatSponsorRows();
+  recalc();
+}
+
 async function saveDraft() {
   await ref(`months/${CURRENT_MONTH}`).update({
     status: 'draft',
@@ -1596,22 +1994,48 @@ async function saveDraft() {
 }
 
 async function closeMonth() {
+  // ─── Close-months-in-order safety check ───
+  // If the global pool state was last updated by a LATER month than this one,
+  // closing this month would overwrite that state and corrupt the pool balance.
+  // Exception: reclosing THIS SAME month is fine (handled by the transaction).
+  if (!thisMonthClosure && poolState.updated_from_month && poolState.updated_from_month > CURRENT_MONTH) {
+    const ok = await confirmImpact({
+      title: '⚠️ ترتيب الإقفال غير صحيح',
+      message: `شهر ${arabicMonth(poolState.updated_from_month)} مُقفَل مسبقاً و حدَّث رصيد البركة. إقفال شهر ${arabicMonth(CURRENT_MONTH)} الأقدم بعده قد يفسد الرصيد.`,
+      impact: [
+        `الشهر المطلوب إقفاله: <b>${arabicMonth(CURRENT_MONTH)}</b>`,
+        `آخر شهر أثّر على رصيد البركة: <b>${arabicMonth(poolState.updated_from_month)}</b>`,
+        `الحل الموصى به: افتح شهر ${arabicMonth(poolState.updated_from_month)} و أعد إقفاله بعد هذا الشهر لإعادة ضبط الرصيد`,
+        `إذا تابعت، رصيد البركة سيعكس إقفال هذا الشهر فقط و قد يتجاهل تأثير الشهر الأحدث`
+      ],
+      danger: true
+    });
+    if (!ok) return;
+  }
+
   const {areas} = computeAreaTotals();
   const order = ['الصف','كفر_علو','المعصرة','أماكن_أخرى'];
+
+  // Fee attribution (matches renderStep5/Step6 math): fee added to Kafr Olw area
+  const fee = state.include_fee ? kafrOlwFeeAmount() : 0;
+  const feeFromY = state.pool ? state.pool.feeFromY : 0;
+  const feeFromN = fee - feeFromY;
+
   let yousTotal=0, nashTotal=0, grand=0;
   order.forEach(a => {
     const d = areas[a] || {total:0};
-    const yous = state.youssef_by_area[a]||0;
-    yousTotal += yous; nashTotal += Math.max(0, d.total - yous); grand += d.total;
+    let yous = state.youssef_by_area[a]||0;
+    let nash = Math.max(0, d.total - yous);
+    let total = d.total;
+    if (a === 'كفر_علو' && fee > 0) {
+      total += fee; yous += feeFromY; nash += feeFromN;
+    }
+    yousTotal += yous; nashTotal += nash; grand += total;
   });
-  if (state.include_fee) {
-    const kafrTotal = areas['كفر_علو']?.total || 0;
-    const fee = Math.round(kafrTotal*0.01);
-    const yousKafr = state.youssef_by_area['كفر_علو']||0;
-    yousTotal += Math.round(yousKafr*0.01);
-    nashTotal += Math.round(Math.max(0, kafrTotal-yousKafr)*0.01);
-    grand += fee;
-  }
+
+  const poolSummary = state.pool
+    ? `بركة الصدقات ختامي: يوسف ${fmt(state.pool.closingY)} · نشوى ${state.pool.closingN<0?'('+fmt(-state.pool.closingN)+'−)':fmt(state.pool.closingN)}${state.pool.debt>0?` · عجز ${fmt(state.pool.debt)}`:''}`
+    : '';
 
   const ok = await confirmImpact({
     title: `إقفال ${arabicMonth(CURRENT_MONTH)}`,
@@ -1620,9 +2044,10 @@ async function closeMonth() {
       `الإجمالي الكلي: <b>${fmt(grand)}</b>`,
       `نصيب يوسف: <b>${fmt(yousTotal)}</b>`,
       `نصيب نشوى: <b>${fmt(nashTotal)}</b>`,
+      poolSummary ? `<b>${poolSummary}</b>` : null,
       `عدد التعديلات المطبّقة: <b>${pendingEdits.length}</b>`,
       `نسخة احتياطية كاملة ستُحفظ تلقائياً ✓`
-    ]
+    ].filter(Boolean)
   });
   if (!ok) return;
 
@@ -1675,6 +2100,62 @@ async function closeMonth() {
     edits: pendingEdits.reduce((o,e) => { const {id,...rest} = e; o[id]=rest; return o; }, {}),
     applied_counts: appliedCounts
   });
+
+  // ─── Write sadaqat pool closure record (atomic with global pool state update) ───
+  // This is idempotent: on reclosure, state.pool.opening is the ORIGINAL opening
+  // (loaded from thisMonthClosure if it existed), so the net pool_state update
+  // equals the DIFFERENCE between the new closing and the old closing.
+  if (state.pool) {
+    const p = state.pool;
+    const closureRecord = {
+      openingY: p.openingY,
+      openingN: p.openingN,
+      inflowsY: p.inflowsY,
+      inflowsN: p.inflowsN,
+      fixedSadaqatIn: p.fixedSadaqatIn,
+      allocY: p.allocY || 0,
+      allocN: p.allocN || 0,
+      monthlyOutflows: p.monthlyOutflows,
+      outflows: p.outflows,  // monthly + alloc
+      deductedY: p.deductedY,
+      deductedN: p.deductedN,
+      closingY: p.closingY,
+      closingN: p.closingN,
+      debt: p.debt || 0,
+      fee: p.fee,
+      feeFromY: p.feeFromY,
+      feeFromN: p.feeFromN,
+      closed_at: Date.now(),
+      include_fee: !!state.include_fee
+    };
+    await ref(`months/${CURRENT_MONTH}/sadaqat_closure`).set(closureRecord);
+
+    // Compute pool state delta: if this is a reclosure, reverse the OLD closing
+    // and apply the NEW closing. Otherwise just set to new closing.
+    // Using a transaction so concurrent edits can't lose updates.
+    await ref('sadaqat_pool_state').transaction(current => {
+      const cur = current || {youssef_balance: 0, nashwa_balance: 0};
+      // If thisMonthClosure existed, the pool_state currently reflects ITS closing.
+      // We need to reverse that first, then apply the new closing.
+      if (thisMonthClosure) {
+        cur.youssef_balance = (cur.youssef_balance || 0) - (thisMonthClosure.closingY || 0) + (thisMonthClosure.openingY || 0);
+        cur.nashwa_balance  = (cur.nashwa_balance  || 0) - (thisMonthClosure.closingN || 0) + (thisMonthClosure.openingN || 0);
+      }
+      // Now cur reflects opening (either from thisMonthClosure or current state).
+      // Apply the new closing: closing = opening + (closing - opening)
+      // simpler: set to new closing directly, given we reversed above
+      cur.youssef_balance = p.closingY;
+      cur.nashwa_balance  = p.closingN;
+      cur.updated_at = Date.now();
+      cur.updated_from_month = CURRENT_MONTH;
+      return cur;
+    });
+
+    await auditLog('sadaqat_pool_update', 'sadaqat_pool_state',
+      thisMonthClosure ? {closingY: thisMonthClosure.closingY, closingN: thisMonthClosure.closingN} : null,
+      {closingY: p.closingY, closingN: p.closingN, from_month: CURRENT_MONTH}
+    );
+  }
 
   await auditLog('close_month', `months/${CURRENT_MONTH}`, null, {
     totals: snapshot.totals,

@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>قاعدة الكفلاء</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+<style>
+  body { background: linear-gradient(180deg, #fffaf0 0%, var(--cream) 100%); }
+  .hero { text-align: center; padding: 16px 20px 10px; }
+  .hero h1 { font-size: 22px; color: var(--accent); margin: 0 0 4px; font-weight: 700; }
+  .hero .sub { color: var(--muted); font-size: 12.5px; }
+
+  .tabs {
+    display: flex; gap: 4px; background: var(--cream); padding: 3px;
+    border-radius: 20px; max-width: 420px; margin: 10px auto 18px;
+    font-size: 13px;
+  }
+  .tabs button {
+    background: transparent; border: none; padding: 7px 16px; border-radius: 16px;
+    cursor: pointer; color: var(--muted); font-weight: 600; flex: 1;
+    font-family: inherit;
+  }
+  .tabs button.active { background: var(--accent); color: #fff; }
+
+  .filters {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 8px; margin-bottom: 14px; padding: 12px; background: #fff;
+    border: 1px solid var(--border-light); border-radius: var(--r);
+  }
+  .filters input, .filters select {
+    padding: 7px 10px; border: 1px solid var(--border); border-radius: 4px;
+    font-size: 13px; font-family: inherit; width: 100%;
+  }
+  .filters label { display:block; font-size:11px; color:var(--muted); margin-bottom:3px; font-weight:600 }
+
+  .summary-bar {
+    display: flex; gap: 14px; justify-content: center; flex-wrap: wrap;
+    margin-bottom: 12px; padding: 10px; background: #fff;
+    border: 1px solid var(--border-light); border-radius: var(--r);
+    font-size: 13px;
+  }
+  .summary-bar .stat { display: flex; align-items: center; gap: 6px; }
+  .summary-bar .stat b { color: var(--accent); font-size: 15px; font-feature-settings: "tnum"; }
+
+  .data-table {
+    width: 100%; border-collapse: collapse; background: #fff;
+    border: 1px solid var(--border-light); border-radius: var(--r); overflow: hidden;
+    font-size: 13px;
+  }
+  .data-table th, .data-table td {
+    padding: 8px 10px; text-align: right; border-bottom: 1px solid var(--border-light);
+  }
+  .data-table th {
+    background: var(--cream); font-weight: 600; color: var(--muted);
+    font-size: 11.5px; letter-spacing: 0.3px; position: sticky; top: 0;
+  }
+  .data-table tr:hover { background: #fafbf7; cursor: pointer; }
+  .data-table tr.selected { background: #fdf7e8; }
+  .data-table .font-mono { font-family: var(--font-mono); font-feature-settings: "tnum"; }
+  .data-table .num { text-align: right; }
+
+  .badge {
+    display: inline-block; padding: 1px 7px; border-radius: 10px;
+    font-size: 10.5px; font-weight: 600; background: var(--cream);
+  }
+  .badge.kafeel { background: #e9ecfa; color: #3b3f6a; }
+  .badge.guardian { background: #fde4e2; color: #8e2d26; }
+  .badge.pt { background: #fcefc9; color: #6d4e00; }
+
+  .detail-pane {
+    background: #fff; border: 1px solid var(--border-light); border-radius: var(--r);
+    padding: 16px; margin-top: 12px;
+  }
+  .detail-pane h3 { margin: 0 0 10px; color: var(--accent); font-size: 16px; }
+  .detail-row { display: grid; grid-template-columns: 120px 1fr; padding: 5px 0; font-size: 13px; border-bottom: 1px dashed var(--border-light); }
+  .detail-row:last-child { border-bottom: none; }
+  .detail-row .l { color: var(--muted); font-weight: 600; font-size: 12px; }
+
+  .history-row {
+    display: grid; grid-template-columns: 90px 1fr 100px 90px;
+    padding: 7px 10px; align-items: center; font-size: 13px;
+    border-bottom: 1px solid var(--border-light);
+  }
+  .history-row:nth-child(even) { background: #fafbf7; }
+  .status-chip { padding: 1px 7px; border-radius: 10px; font-size: 10.5px; font-weight: 600; }
+  .status-chip.paid { background: #d4f1dd; color: #0f6132; }
+  .status-chip.prepaid { background: #e9ecfa; color: #3b3f6a; }
+  .status-chip.unpaid { background: #fde4e2; color: #8e2d26; }
+  .status-chip.closed-paid { background: #d4f1dd; color: #0f6132; }
+
+  .loading { text-align:center; padding:30px; color:var(--muted); }
+  .empty { text-align:center; padding:30px; color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body>
+
+<div class="topbar no-print">
+  <h1>📊 قاعدة الكفلاء والبيانات</h1>
+  <div class="right">
+    <a href="home.html">الرئيسية</a>
+    <a href="collection.html" class="hide-mobile">تحصيل</a>
+    <a href="closure.html" class="hide-mobile">إقفال</a>
+    <span id="monthChipHolder"></span>
+    <a onclick="exportCurrentView()" class="btn-small">📄 Export CSV</a>
+    <span class="logout" onclick="logout()">خروج</span>
+  </div>
+</div>
+
+<div class="container" style="max-width: 1100px;">
+
+  <div class="hero">
+    <h1>📊 قاعدة الكفلاء والبيانات</h1>
+    <div class="sub">قاعدة بيانات كاملة للكفلاء والكفالات + سجل تاريخي للمدفوعات</div>
+  </div>
+
+  <div class="tabs">
+    <button class="active" data-tab="sponsors" onclick="setTab('sponsors')">👥 قاعدة الكفلاء</button>
+    <button data-tab="insights" onclick="setTab('insights')">📈 سجل تاريخي</button>
+  </div>
+
+  <!-- ─── TAB: SPONSORS DATABASE ─── -->
+  <div id="tabSponsors">
+    <div class="filters">
+      <div>
+        <label>بحث بالاسم</label>
+        <input type="text" id="sponsorSearch" placeholder="اسم الكفيل..." oninput="renderSponsors()">
+      </div>
+      <div>
+        <label>الدور</label>
+        <select id="sponsorRole" onchange="renderSponsors()">
+          <option value="all">الكل</option>
+          <option value="kafeel">كفلاء فقط</option>
+          <option value="guardian">أولياء أمور</option>
+          <option value="pt">مسؤولي تحصيل (PT)</option>
+          <option value="sadaqat_sponsor">متبرعي صدقات ثابتين</option>
+        </select>
+      </div>
+      <div>
+        <label>المنطقة</label>
+        <select id="sponsorArea" onchange="renderSponsors()">
+          <option value="all">كل المناطق</option>
+          <option value="الصف">الصف</option>
+          <option value="كفر_علو">كفر علو</option>
+          <option value="المعصرة">المعصرة</option>
+          <option value="أماكن_أخرى">أماكن أخرى</option>
+        </select>
+      </div>
+      <div>
+        <label>الحالة</label>
+        <select id="sponsorStatus" onchange="renderSponsors()">
+          <option value="active">نشطين فقط</option>
+          <option value="all">الكل</option>
+          <option value="inactive">غير نشطين</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="summary-bar" id="sponsorSummary"></div>
+
+    <div style="max-height:500px;overflow:auto">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>الاسم</th>
+            <th>الأدوار</th>
+            <th>عدد الكفالات</th>
+            <th>المبلغ الشهري</th>
+            <th>المنطقة</th>
+            <th>الهاتف</th>
+          </tr>
+        </thead>
+        <tbody id="sponsorRows"><tr><td colspan="6" class="loading">⏳ جاري التحميل...</td></tr></tbody>
+      </table>
+    </div>
+
+    <div id="sponsorDetail"></div>
+  </div>
+
+  <!-- ─── TAB: HISTORICAL INSIGHTS ─── -->
+  <div id="tabInsights" style="display:none">
+    <div class="filters">
+      <div>
+        <label>ابحث عن (كفيل أو طفل)</label>
+        <input type="text" id="insightSearch" placeholder="اسم..." oninput="renderInsights()">
+      </div>
+      <div>
+        <label>النوع</label>
+        <select id="insightType" onchange="renderInsights()">
+          <option value="kafeel">كفيل (سجل مدفوعاته)</option>
+          <option value="kafala">كفالة طفل (سجل من دفع له)</option>
+        </select>
+      </div>
+      <div>
+        <label>من شهر</label>
+        <input type="month" id="insightFrom" onchange="renderInsights()">
+      </div>
+      <div>
+        <label>إلى شهر</label>
+        <input type="month" id="insightTo" onchange="renderInsights()">
+      </div>
+    </div>
+
+    <div style="padding:10px;background:#e9ecfa;border-radius:4px;color:#3b3f6a;font-size:12px;margin-bottom:10px">
+      💡 السجل التاريخي يقرأ من snapshots الأشهر المُقفلة + التحصيل الشهري الحالي
+    </div>
+
+    <div id="insightResults" class="empty">اختر كفيل أو كفالة من القائمة فوق لعرض السجل التاريخي</div>
+  </div>
+</div>
+
+<script src="config.js"></script>
+<script>
+if (!checkAuth()) throw new Error('auth');
+initFirebase();
+
+let CURRENT_MONTH = getWorkingMonth();
+let people = {};
+let kafalat = {};
+let config = {};
+let monthsCache = {};  // ym → {collection, snapshot}
+let selectedSponsorId = null;
+
+(async function init() {
+  renderMonthChip('monthChipHolder', (ym) => { CURRENT_MONTH = ym; });
+
+  try {
+    const [peopleSnap, kafalatSnap, configSnap] = await Promise.all([
+      ref('people').once('value'),
+      ref('kafalat').once('value'),
+      ref('config').once('value')
+    ]);
+    people = peopleSnap.val() || {};
+    kafalat = kafalatSnap.val() || {};
+    config = configSnap.val() || {};
+    renderSponsors();
+  } catch(e) {
+    document.getElementById('sponsorRows').innerHTML = `<tr><td colspan="6" class="empty">خطأ في التحميل: ${e.message}</td></tr>`;
+  }
+
+  // Default insight date range: current month back 6
+  const [y,m] = CURRENT_MONTH.split('-').map(Number);
+  const fromY = y + Math.floor((m-6)/12);
+  const fromM = ((m-6-1)%12+12)%12+1;
+  document.getElementById('insightFrom').value = `${fromY}-${String(fromM).padStart(2,'0')}`;
+  document.getElementById('insightTo').value = CURRENT_MONTH;
+})();
+
+function setTab(name) {
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  document.getElementById('tabSponsors').style.display = name === 'sponsors' ? '' : 'none';
+  document.getElementById('tabInsights').style.display = name === 'insights' ? '' : 'none';
+  if (name === 'insights' && !Object.keys(monthsCache).length) loadMonthsForInsights();
+}
+
+// ═══════ TAB 1: SPONSORS DATABASE ═══════
+
+function getPersonStats(pid, roleFilter) {
+  // Walk kafalat to find funding entries where this person is kafeel (or PT if roleFilter says so)
+  const relevantKafalat = [];
+  let monthlyAmount = 0;
+  Object.entries(kafalat).forEach(([kid, k]) => {
+    if (k.status !== 'active') return;
+    (k.funding || []).forEach(f => {
+      if (roleFilter === 'pt' && f.pt_id === pid) {
+        relevantKafalat.push({kid, kafala: k, funding: f});
+        monthlyAmount += f.amount || 0;
+      } else if (f.kafeel_id === pid) {
+        relevantKafalat.push({kid, kafala: k, funding: f});
+        monthlyAmount += f.amount || 0;
+      }
+    });
+  });
+  return {kafalatCount: relevantKafalat.length, monthlyAmount, kafalat: relevantKafalat};
+}
+
+function renderSponsors() {
+  const search = document.getElementById('sponsorSearch').value.trim();
+  const role = document.getElementById('sponsorRole').value;
+  const area = document.getElementById('sponsorArea').value;
+  const status = document.getElementById('sponsorStatus').value;
+
+  // Also include sadaqat_sponsors from config (not necessarily in /people)
+  const sadaqatSponsors = config.sadaqat_sponsors
+    ? (Array.isArray(config.sadaqat_sponsors)
+        ? config.sadaqat_sponsors
+        : Object.entries(config.sadaqat_sponsors).map(([id,s]) => ({id, ...s})))
+    : [{id:'nura',name:'نورا',default:1000},{id:'iglal',name:'إجلال',default:1550},{id:'dalia',name:'داليا',default:2000}];
+
+  let rows = Object.entries(people).map(([pid, p]) => ({pid, ...p}));
+
+  if (role === 'sadaqat_sponsor') {
+    rows = sadaqatSponsors.map(s => ({
+      pid: 'sadaqat_' + s.id,
+      name: s.name,
+      roles: ['sadaqat_sponsor'],
+      area: null,
+      phone: null,
+      _sadaqat_amount: s.default,
+      _is_sadaqat: true
+    }));
+  } else {
+    if (role !== 'all') rows = rows.filter(p => (p.roles||[]).includes(role));
+  }
+
+  if (search) {
+    const q = search.toLowerCase();
+    rows = rows.filter(p => (p.name||'').toLowerCase().includes(q) ||
+                            (p.aliases||[]).some(a => (a||'').toLowerCase().includes(q)));
+  }
+  if (area !== 'all' && role !== 'sadaqat_sponsor') rows = rows.filter(p => p.area === area);
+  if (status === 'active') rows = rows.filter(p => p.active !== false);
+  if (status === 'inactive') rows = rows.filter(p => p.active === false);
+
+  // Compute stats for each
+  const withStats = rows.map(p => {
+    if (p._is_sadaqat) {
+      return {...p, _stats: {kafalatCount: 0, monthlyAmount: p._sadaqat_amount || 0}};
+    }
+    const primaryRole = role !== 'all' ? role : ((p.roles||[])[0] || null);
+    return {...p, _stats: getPersonStats(p.pid, primaryRole)};
+  });
+
+  // Sort by monthly amount desc
+  withStats.sort((a,b) => (b._stats.monthlyAmount||0) - (a._stats.monthlyAmount||0));
+
+  // Summary
+  const totalPeople = withStats.length;
+  const totalMonthly = withStats.reduce((s,p) => s + (p._stats.monthlyAmount||0), 0);
+  const totalKafalat = withStats.reduce((s,p) => s + (p._stats.kafalatCount||0), 0);
+  document.getElementById('sponsorSummary').innerHTML = `
+    <div class="stat">👥 <b>${totalPeople}</b> شخص</div>
+    <div class="stat">📋 <b>${totalKafalat}</b> كفالة</div>
+    <div class="stat">💰 <b>${fmt(totalMonthly)}</b> جنيه شهرياً</div>
+  `;
+
+  if (!withStats.length) {
+    document.getElementById('sponsorRows').innerHTML = `<tr><td colspan="6" class="empty">لا توجد نتائج مطابقة</td></tr>`;
+    document.getElementById('sponsorDetail').innerHTML = '';
+    return;
+  }
+
+  document.getElementById('sponsorRows').innerHTML = withStats.map(p => {
+    const roleBadges = (p.roles||[]).map(r =>
+      `<span class="badge ${r}">${r==='kafeel'?'كفيل':r==='guardian'?'ولي':r==='pt'?'PT':r==='sadaqat_sponsor'?'صدقة ثابتة':r}</span>`
+    ).join(' ') || '—';
+    return `<tr onclick="showSponsorDetail('${p.pid}')" ${selectedSponsorId===p.pid?'class="selected"':''}>
+      <td><b>${p.name||'—'}</b></td>
+      <td>${roleBadges}</td>
+      <td class="font-mono num">${p._stats.kafalatCount || '—'}</td>
+      <td class="font-mono num">${p._stats.monthlyAmount > 0 ? fmt(p._stats.monthlyAmount) : '—'}</td>
+      <td>${p.area ? areaDisplay(p.area) : '—'}</td>
+      <td>${p.phone || '—'}</td>
+    </tr>`;
+  }).join('');
+
+  if (selectedSponsorId) showSponsorDetail(selectedSponsorId);
+}
+
+function showSponsorDetail(pid) {
+  selectedSponsorId = pid;
+  document.querySelectorAll('#sponsorRows tr').forEach(tr => tr.classList.remove('selected'));
+
+  if (pid.startsWith('sadaqat_')) {
+    const sponsorId = pid.replace('sadaqat_', '');
+    const sadaqatSponsors = config.sadaqat_sponsors
+      ? (Array.isArray(config.sadaqat_sponsors)
+          ? config.sadaqat_sponsors
+          : Object.entries(config.sadaqat_sponsors).map(([id,s]) => ({id, ...s})))
+      : [{id:'nura',name:'نورا',default:1000},{id:'iglal',name:'إجلال',default:1550},{id:'dalia',name:'داليا',default:2000}];
+    const s = sadaqatSponsors.find(x => x.id === sponsorId);
+    if (!s) return;
+    document.getElementById('sponsorDetail').innerHTML = `<div class="detail-pane">
+      <h3>${s.name} — متبرع صدقات ثابت</h3>
+      <div class="detail-row"><div class="l">المبلغ الافتراضي الشهري</div><div><b>${fmt(s.default)}</b> جنيه</div></div>
+      <div class="detail-row"><div class="l">نوع التبرع</div><div>يذهب لبركة الصدقات (طرف نشوى) كل شهر</div></div>
+      <div class="text-xs text-muted" style="margin-top:12px">لتعديل هذا المبلغ لشهر معيّن، اذهب إلى <a href="closure.html">صفحة الإقفال</a> الخطوة ٢.</div>
+    </div>`;
+    return;
+  }
+
+  const p = people[pid];
+  if (!p) return;
+  const stats = getPersonStats(pid);
+
+  // Build kafalat list
+  const kafalatList = stats.kafalat.map(({kid, kafala, funding}) => {
+    const guardian = people[kafala.guardian_id];
+    const guardianName = guardian ? guardian.name : '—';
+    const sourceLabel = funding.source === 'kafeel' ? 'كفيل' : funding.source === 'sadaqat' ? 'صدقات' : 'زكاة';
+    return `<tr>
+      <td>${kafala.child || '—'}</td>
+      <td>${guardianName}</td>
+      <td>${kafala.area ? areaDisplay(kafala.area) : '—'}</td>
+      <td class="font-mono num">${fmt(funding.amount||0)}</td>
+      <td>${sourceLabel}</td>
+      <td>${funding.prepaid_through || '—'}</td>
+    </tr>`;
+  }).join('');
+
+  document.getElementById('sponsorDetail').innerHTML = `<div class="detail-pane">
+    <h3>${p.name}</h3>
+    <div class="detail-row"><div class="l">الأدوار</div><div>${(p.roles||[]).join('، ') || '—'}</div></div>
+    <div class="detail-row"><div class="l">المنطقة</div><div>${p.area ? areaDisplay(p.area) : '—'}</div></div>
+    <div class="detail-row"><div class="l">الهاتف</div><div>${p.phone || '<i style="color:var(--muted-light)">غير مسجَّل</i>'}</div></div>
+    <div class="detail-row"><div class="l">الكفالات</div><div>${stats.kafalatCount}</div></div>
+    <div class="detail-row"><div class="l">المبلغ الشهري</div><div><b>${fmt(stats.monthlyAmount)}</b> جنيه</div></div>
+    <div class="detail-row"><div class="l">ملاحظات</div><div>${p.notes || '—'}</div></div>
+
+    ${kafalatList ? `<h4 style="margin:14px 0 6px;color:var(--accent)">الكفالات (${stats.kafalatCount})</h4>
+    <table class="data-table" style="font-size:12.5px">
+      <thead><tr><th>الطفل</th><th>ولي الأمر</th><th>المنطقة</th><th>المبلغ</th><th>المصدر</th><th>مدفوع حتى</th></tr></thead>
+      <tbody>${kafalatList}</tbody>
+    </table>` : ''}
+
+    <div style="margin-top:12px">
+      <button class="btn-small" onclick="goToInsights('${pid}')">📈 عرض السجل التاريخي للمدفوعات</button>
+    </div>
+  </div>`;
+}
+
+function goToInsights(pid) {
+  const p = people[pid];
+  if (!p) return;
+  setTab('insights');
+  document.getElementById('insightSearch').value = p.name;
+  document.getElementById('insightType').value = 'kafeel';
+  renderInsights();
+}
+
+// ═══════ TAB 2: HISTORICAL INSIGHTS ═══════
+
+async function loadMonthsForInsights() {
+  // Load last 12 months of data (collection + snapshot)
+  const [y, m] = CURRENT_MONTH.split('-').map(Number);
+  const months = [];
+  for (let i = 0; i < 12; i++) {
+    const dm = m - i;
+    const yr = y + Math.floor((dm - 1) / 12);
+    const mo = ((dm - 1) % 12 + 12) % 12 + 1;
+    months.push(`${yr}-${String(mo).padStart(2,'0')}`);
+  }
+
+  document.getElementById('insightResults').innerHTML = `<div class="loading">⏳ تحميل بيانات ${months.length} شهر...</div>`;
+
+  await Promise.all(months.map(async ym => {
+    try {
+      const [colSnap, snapSnap] = await Promise.all([
+        ref(`months/${ym}/collection`).once('value'),
+        ref(`months/${ym}/snapshot`).once('value')
+      ]);
+      monthsCache[ym] = {
+        collection: colSnap.val() || {},
+        snapshot: snapSnap.val() || null
+      };
+    } catch(e) {
+      monthsCache[ym] = {collection: {}, snapshot: null};
+    }
+  }));
+
+  document.getElementById('insightResults').innerHTML = `<div class="empty">اختر كفيل أو كفالة من القائمة فوق لعرض السجل التاريخي</div>`;
+}
+
+function renderInsights() {
+  const search = document.getElementById('insightSearch').value.trim().toLowerCase();
+  const type = document.getElementById('insightType').value;
+  const fromYm = document.getElementById('insightFrom').value;
+  const toYm = document.getElementById('insightTo').value;
+
+  if (!search) {
+    document.getElementById('insightResults').innerHTML = `<div class="empty">اكتب اسم كفيل أو طفل في البحث</div>`;
+    return;
+  }
+  if (!Object.keys(monthsCache).length) { loadMonthsForInsights(); return; }
+
+  // Find matching person/kafala
+  let matches = [];
+  if (type === 'kafeel') {
+    matches = Object.entries(people)
+      .filter(([pid, p]) => (p.name||'').toLowerCase().includes(search) ||
+                              (p.aliases||[]).some(a => (a||'').toLowerCase().includes(search)))
+      .map(([pid, p]) => ({pid, name: p.name, kind: 'kafeel'}));
+  } else {
+    matches = Object.entries(kafalat)
+      .filter(([kid, k]) => (k.child||'').toLowerCase().includes(search))
+      .map(([kid, k]) => ({pid: kid, name: k.child, kind: 'kafala', kafala: k}));
+  }
+
+  if (!matches.length) {
+    document.getElementById('insightResults').innerHTML = `<div class="empty">لا توجد نتائج لـ "${search}"</div>`;
+    return;
+  }
+
+  // For each match, build history
+  const html = matches.slice(0, 5).map(m => renderPersonHistory(m, fromYm, toYm)).join('<hr style="margin:18px 0;border:none;border-top:1px solid var(--border)">');
+
+  document.getElementById('insightResults').innerHTML = html;
+  document.getElementById('insightResults').className = '';  // remove 'empty' class
+}
+
+function renderPersonHistory(match, fromYm, toYm) {
+  const history = []; // {ym, status, amount, note}
+
+  Object.entries(monthsCache).forEach(([ym, data]) => {
+    if (fromYm && ym < fromYm) return;
+    if (toYm && ym > toYm) return;
+
+    if (match.kind === 'kafeel') {
+      // Walk collection for this kafeel's payments
+      Object.entries(data.collection).forEach(([ptId, ptData]) => {
+        const kp = ptData.kafeel_payments && ptData.kafeel_payments[match.pid];
+        if (kp) {
+          history.push({
+            ym,
+            status: kp.status || 'pending',
+            paid_at: kp.paid_at,
+            prepaid_through: kp.prepaid_through,
+            note: kp.note || ''
+          });
+        }
+      });
+    } else if (match.kind === 'kafala') {
+      // Walk snapshot/current to find who paid this kafala
+      // Use snapshot if available (closed month), else live kafalat
+      const srcK = (data.snapshot && data.snapshot.kafalat && data.snapshot.kafalat[match.pid]) || kafalat[match.pid];
+      if (srcK && srcK.funding) {
+        srcK.funding.forEach(f => {
+          if (!f.pt_id) return;
+          const ptData = data.collection[f.pt_id];
+          if (!ptData || !ptData.kafeel_payments) return;
+          const kafeelKey = f.kafeel_id || f.pt_id;
+          const kp = ptData.kafeel_payments[kafeelKey];
+          if (kp) {
+            const kafeelName = people[kafeelKey] ? people[kafeelKey].name : (kafeelKey.slice(0,8)+'…');
+            history.push({
+              ym,
+              status: kp.status || 'pending',
+              amount: f.amount || 0,
+              kafeel: kafeelName,
+              source: f.source,
+              paid_at: kp.paid_at,
+              prepaid_through: kp.prepaid_through,
+              note: kp.note || ''
+            });
+          }
+        });
+      }
+    }
+  });
+
+  history.sort((a,b) => b.ym.localeCompare(a.ym));
+
+  const rowsHtml = history.map(h => {
+    const statusClass = h.status === 'paid' ? 'paid' : h.status === 'prepaid' ? 'prepaid' : h.status === 'unpaid' ? 'unpaid' : 'unpaid';
+    const paidAt = h.paid_at ? new Date(h.paid_at).toLocaleDateString('ar-EG',{day:'2-digit',month:'short'}) : '—';
+    return `<div class="history-row">
+      <div><b>${arabicMonth(h.ym)}</b></div>
+      <div>
+        <span class="status-chip ${statusClass}">${h.status}</span>
+        ${h.kafeel ? `<span style="font-size:11.5px;color:var(--muted);margin-right:6px">من: ${h.kafeel}</span>` : ''}
+        ${h.prepaid_through ? `<span style="font-size:11px;color:#3b3f6a;margin-right:6px">مقدَّم حتى ${h.prepaid_through}</span>` : ''}
+        ${h.note ? `<div style="font-size:11px;color:var(--muted);margin-top:2px">📝 ${h.note}</div>` : ''}
+      </div>
+      <div class="font-mono">${h.amount ? fmt(h.amount) + ' ج' : '—'}</div>
+      <div style="font-size:11px;color:var(--muted)">${paidAt}</div>
+    </div>`;
+  }).join('');
+
+  const paidCount = history.filter(h => h.status === 'paid').length;
+  const unpaidCount = history.filter(h => h.status === 'unpaid' || h.status === 'pending').length;
+  const prepaidCount = history.filter(h => h.status === 'prepaid').length;
+  const totalPaid = history.filter(h => h.status === 'paid' || h.status === 'prepaid').reduce((s,h) => s + (h.amount||0), 0);
+
+  return `<div class="detail-pane">
+    <h3>${match.name} <span style="font-size:12px;color:var(--muted);font-weight:normal">(${match.kind === 'kafeel' ? 'كفيل' : 'كفالة طفل'})</span></h3>
+    <div class="summary-bar" style="margin:0 0 10px">
+      <div class="stat">📋 <b>${history.length}</b> سجل</div>
+      <div class="stat" style="color:#0f6132">✓ <b>${paidCount}</b> مدفوع</div>
+      <div class="stat" style="color:#3b3f6a">◉ <b>${prepaidCount}</b> مقدَّم</div>
+      <div class="stat" style="color:#8e2d26">✗ <b>${unpaidCount}</b> غير مدفوع</div>
+      ${totalPaid > 0 ? `<div class="stat">💰 إجمالي: <b>${fmt(totalPaid)}</b> ج</div>` : ''}
+    </div>
+    ${history.length ? `<div style="max-height:400px;overflow:auto;border:1px solid var(--border-light);border-radius:4px">${rowsHtml}</div>`
+      : '<div class="empty">لا توجد مدفوعات مسجَّلة في الفترة المحددة</div>'}
+  </div>`;
+}
+
+// ═══════ EXPORT ═══════
+function exportCurrentView() {
+  const isSponsorsTab = document.getElementById('tabSponsors').style.display !== 'none';
+  if (isSponsorsTab) {
+    const rows = [['الاسم', 'الأدوار', 'عدد الكفالات', 'المبلغ الشهري', 'المنطقة', 'الهاتف']];
+    document.querySelectorAll('#sponsorRows tr').forEach(tr => {
+      const cells = tr.querySelectorAll('td');
+      if (cells.length >= 6) {
+        rows.push(Array.from(cells).map(td => td.textContent.trim()));
+      }
+    });
+    exportCsv(rows, `قاعدة_الكفلاء_${CURRENT_MONTH}.csv`);
+  } else {
+    toast('تصدير السجل التاريخي: قيد التطوير', 'info');
+  }
+}
+
+function exportCsv(rows, filename) {
+  const csv = '\uFEFF' + rows.map(r => r.map(c => {
+    const s = String(c ?? '');
+    return /[",\n]/.test(s) ? '"' + s.replace(/"/g,'""') + '"' : s;
+  }).join(',')).join('\n');
+  const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
+  toast(`✓ تم تصدير ${rows.length - 1} سطر`, 'success');
+}
+
+function areaDisplay(a) {
+  const map = {'الصف':'الصف','كفر_علو':'كفر علو','المعصرة':'المعصرة','أماكن_أخرى':'أماكن أخرى'};
+  return map[a] || a;
+}
+</script>
+</body>
+</html>
