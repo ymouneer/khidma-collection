@@ -1191,6 +1191,23 @@ function renderStep5() {
     feeHtml = `<div>بدون إضافة رسوم</div>`;
   }
 
+  // ─── Pool transfer: Y → N (Y sends his pool contribution to N for sadaqat in her areas) ───
+  const poolTransferYtoN = computePoolTransferYtoN();
+  if (poolTransferYtoN > 0) {
+    html += `<div class="area-row" style="background:#fdf7e8;border-right:3px solid var(--gold)">
+      <div>
+        <b>تحويل من بركة يوسف لنشوى</b>
+        <div class="text-xs" style="color:#6d4e00">يوسف يسلّم نشوى هذا المبلغ لتمويل كفالات صدقات في مناطقها</div>
+      </div>
+      <div class="font-mono"><b>${fmt(poolTransferYtoN)}</b></div>
+      <div class="font-mono" style="color:#3b82f6">+${fmt(poolTransferYtoN)}</div>
+      <div class="font-mono" style="color:#a855f7">−${fmt(poolTransferYtoN)}</div>
+    </div>`;
+    yousTotal += poolTransferYtoN;
+    nashTotal -= poolTransferYtoN;
+    // grand unchanged — this is an internal transfer, not a new disbursement
+  }
+
   html += `<div class="final-total">
     <div class="box"><div class="label">الإجمالي الكلي</div><div class="value">${fmt(grand)}</div></div>
     <div class="box"><div class="label">يوسف</div><div class="value">${fmt(yousTotal)}</div></div>
@@ -1223,6 +1240,39 @@ function updateYous(input) {
 //   youssef[الصف]        = 0
 
 const SADAQAT_PASSTHROUGH_AMAKEN = 4000; // يوسف kafala in أماكن أخرى funded from sadaqat, physically transferred by Youssef
+
+// Sum of sadaqat-source funding on Youssef's PTs — this is sadaqat that his own
+// pool contribution will naturally cover (money stays with him, no transfer).
+function youssefOwnSadaqatPtFunded() {
+  const effective = effectiveKafalat();
+  const youssefPtIds = new Set(
+    Object.entries(allPeople)
+      .filter(([_, p]) => p.collector === 'youssef' && (p.roles || []).includes('pt'))
+      .map(([pid, _]) => pid)
+  );
+  let total = 0;
+  Object.values(effective).forEach(k => {
+    if (k.status !== 'active') return;
+    (k.funding || []).forEach(f => {
+      if (f.source === 'sadaqat' && f.pt_id && youssefPtIds.has(f.pt_id)) {
+        total += f.amount || 0;
+      }
+    });
+  });
+  return total;
+}
+
+// Compute the Y → N pool transfer (money Youssef physically sends to Nashwa
+// to cover sadaqat kafalat in HER areas that his pool is funding).
+// Formula: Y's pool deduction minus (sadaqat on Y's own PTs, which stays with Y)
+// minus (fee portion, already shown in Kafr Olw area line).
+function computePoolTransferYtoN() {
+  if (!state.pool) return 0;
+  const deductedY = state.pool.deductedY || 0;
+  const feeFromY = state.pool.feeFromY || 0;
+  const yOwn = Math.min(deductedY - feeFromY, youssefOwnSadaqatPtFunded());
+  return Math.max(0, deductedY - yOwn - feeFromY);
+}
 
 function computeYoussefCollection(ym) {
   // Disbursement total for Youssef's PTs (all his sponsors' kafalat, regardless of
@@ -1337,6 +1387,20 @@ function renderStep6() {
     return `<tr><td>${areaLabel}</td><td class="font-mono">${fmt(total)}</td><td class="font-mono">${fmt(yous)}</td><td class="font-mono">${fmt(nash)}</td></tr>`;
   }).join('');
 
+  // Pool transfer Y→N (same as Step 5)
+  const poolTransferYtoN = computePoolTransferYtoN();
+  let poolTransferRow = '';
+  if (poolTransferYtoN > 0) {
+    poolTransferRow = `<tr style="background:#fdf7e8">
+      <td><b>+ من بركة يوسف لنشوى</b><div class="text-xs" style="color:#6d4e00">تمويل صدقات في مناطق نشوى</div></td>
+      <td class="font-mono">${fmt(poolTransferYtoN)}</td>
+      <td class="font-mono" style="color:#3b82f6">+${fmt(poolTransferYtoN)}</td>
+      <td class="font-mono" style="color:#a855f7">−${fmt(poolTransferYtoN)}</td>
+    </tr>`;
+    yousTotal += poolTransferYtoN;
+    nashTotal -= poolTransferYtoN;
+  }
+
   const zakatUsed = Object.values(state.zakat_distribution||{}).reduce((a,b)=>a+b,0);
   const poolClosing = state.pool ? (state.pool.closingY + state.pool.closingN) : 0;
   const poolDebt = state.pool ? state.pool.debt : 0;
@@ -1346,7 +1410,7 @@ function renderStep6() {
 
   document.getElementById('finalReview').innerHTML = `<table>
     <thead><tr><th>المنطقة</th><th>الإجمالي</th><th>يوسف</th><th>نشوى</th></tr></thead>
-    <tbody>${rows}
+    <tbody>${rows}${poolTransferRow}
       <tr style="background:var(--accent);color:#fff;font-weight:700">
         <td>الإجمالي</td>
         <td class="font-mono">${fmt(grand)}</td>
@@ -1752,7 +1816,10 @@ function renderStep8() {
   if (feeAmount > 0) adjWithFee['كفر_علو'] = (adjWithFee['كفر_علو']||0) + feeAmount;
   const grandAdjWithFee = Object.values(adjWithFee).reduce((s,v)=>s+v,0);
 
-  // Youssef / Nashwa split including fee split on Kafr Olw
+  // Pool transfer Y → N
+  const poolTransferYtoN = computePoolTransferYtoN();
+
+  // Youssef / Nashwa split including fee split on Kafr Olw + pool transfer
   const yByA = state.youssef_by_area || {};
   let yousTotal = 0, nashTotal = 0;
   ['الصف','كفر_علو','المعصرة','أماكن_أخرى'].forEach(a => {
@@ -1763,6 +1830,9 @@ function renderStep8() {
     }
     yousTotal += yShare; nashTotal += nShare;
   });
+  // Pool transfer: Y sends, N receives (reduces her burden)
+  yousTotal += poolTransferYtoN;
+  nashTotal -= poolTransferYtoN;
 
   // Per-area breakdown: who pays what (based on step 5 "خطة التحويل")
   let areaLines = '';
@@ -1799,7 +1869,8 @@ function renderStep8() {
 
 ━━━━━━━━━━━━━━
 *خطة التحويل* 📊
-${areaLines}
+${areaLines}${poolTransferYtoN > 0 ? `\n+ *تحويل من بركة يوسف لنشوى*: ${fmt(poolTransferYtoN)}
+   _(لتمويل كفالات صدقات في مناطق نشوى)_\n` : ''}
 الإجمالي الكلي: *${fmt(grandAdjWithFee)}*
 نصيب نشوى: *${fmt(nashTotal)}*
 نصيب يوسف: *${fmt(yousTotal)}*
@@ -2033,9 +2104,17 @@ async function closeMonth() {
     yousTotal += yous; nashTotal += nash; grand += total;
   });
 
+  // Apply pool transfer Y → N (money Y physically sends to N for sadaqat in her areas)
+  const poolTransferYtoN = computePoolTransferYtoN();
+  yousTotal += poolTransferYtoN;
+  nashTotal -= poolTransferYtoN;
+
   const poolSummary = state.pool
     ? `بركة الصدقات ختامي: يوسف ${fmt(state.pool.closingY)} · نشوى ${state.pool.closingN<0?'('+fmt(-state.pool.closingN)+'−)':fmt(state.pool.closingN)}${state.pool.debt>0?` · عجز ${fmt(state.pool.debt)}`:''}`
     : '';
+  const poolTransferLine = poolTransferYtoN > 0
+    ? `تحويل من بركة يوسف لنشوى: <b>${fmt(poolTransferYtoN)}</b> جنيه`
+    : null;
 
   const ok = await confirmImpact({
     title: `إقفال ${arabicMonth(CURRENT_MONTH)}`,
@@ -2044,6 +2123,7 @@ async function closeMonth() {
       `الإجمالي الكلي: <b>${fmt(grand)}</b>`,
       `نصيب يوسف: <b>${fmt(yousTotal)}</b>`,
       `نصيب نشوى: <b>${fmt(nashTotal)}</b>`,
+      poolTransferLine,
       poolSummary ? `<b>${poolSummary}</b>` : null,
       `عدد التعديلات المطبّقة: <b>${pendingEdits.length}</b>`,
       `نسخة احتياطية كاملة ستُحفظ تلقائياً ✓`
