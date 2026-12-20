@@ -78,19 +78,22 @@
     font-size: 11.5px; letter-spacing: 0.05em; text-transform: uppercase;
   }
 
-  /* ───── Notes panel (subtle, compact) ───── */
-  .notes-wrap { max-width: 1080px; margin: 8px auto 0; padding: 0 20px; }
+  /* ───── Notes panel (super subtle — one-line strip below tiles) ───── */
+  .notes-wrap { max-width: 1080px; margin: 24px auto 0; padding: 0 20px; }
   .notes-card {
     background: #fff; border: 1px solid var(--border-light); border-radius: var(--r-sm);
-    padding: 10px 14px;
+    padding: 6px 12px;  /* very compact when closed */
+    transition: padding var(--t-fast);
   }
+  .notes-card.expanded { padding: 10px 14px; }
   .notes-head {
     display: flex; justify-content: space-between; align-items: center;
     gap: 8px; flex-wrap: wrap;
+    min-height: 24px;
   }
   .notes-title {
     display: flex; align-items: center; gap: 6px;
-    font-size: 13px; font-weight: 600; color: var(--muted);
+    font-size: 12px; font-weight: 600; color: var(--muted);
   }
   .notes-title .count {
     background: var(--cream-deep); color: var(--accent); padding: 1px 7px;
@@ -202,44 +205,7 @@
   <div class="salawat">اللهم صلّ على سيدنا محمد ﷺ</div>
 </div>
 
-<!-- NOTES PANEL (compact, collapsible, with cross-month view) -->
-<div class="notes-wrap">
-  <div class="notes-card">
-    <div class="notes-head">
-      <div class="notes-title">
-        📝 <span>ملاحظات</span>
-        <span class="count" id="notesCount">0</span>
-        <span class="notes-summary" id="notesSummary"></span>
-      </div>
-      <div style="display:flex; gap:6px; align-items:center;">
-        <div class="notes-filter" id="notesFilter">
-          <button data-f="open-all" class="active">كل المفتوحة</button>
-          <button data-f="open">هذا الشهر</button>
-          <button data-f="all">الكل (شهر)</button>
-          <button data-f="done">المحلولة (شهر)</button>
-        </div>
-        <button class="notes-toggle-btn" id="notesToggleBtn" title="فتح/إغلاق" onclick="toggleNotes()">▾</button>
-      </div>
-    </div>
-
-    <div class="notes-body" id="notesBody">
-      <div class="note-input-row">
-        <select id="notePriority">
-          <option value="normal">💬 عادية</option>
-          <option value="urgent">🚨 عاجلة</option>
-          <option value="idea">💡 فكرة</option>
-        </select>
-        <input id="noteText" type="text" placeholder="اكتب ملاحظة..." onkeypress="if(event.key==='Enter')addNote()">
-        <button onclick="addNote()">+ إضافة</button>
-      </div>
-      <div style="font-size:11px; color:var(--muted); margin-bottom:8px;">
-        <span id="inputMonthHint">الإضافة تذهب لـ <b id="notesMonthLbl">—</b></span>
-      </div>
-
-      <div id="notesList"></div>
-    </div>
-  </div>
-</div>
+<!-- Notes panel placeholder: injected below the tiles grid -->
 
 <div class="grid">
   <a href="collection.html" class="tile">
@@ -296,6 +262,43 @@
   </a>
 </div>
 
+<!-- NOTES PANEL (collapsed by default — thin strip; expands on click) -->
+<div class="notes-wrap">
+  <div class="notes-card" id="notesCard">
+    <div class="notes-head" onclick="toggleNotes()" style="cursor:pointer;user-select:none">
+      <div class="notes-title">
+        📝 <span>ملاحظات</span>
+        <span class="count" id="notesCount">0</span>
+        <span class="notes-summary" id="notesSummary"></span>
+      </div>
+      <button class="notes-toggle-btn" id="notesToggleBtn" title="فتح/إغلاق" onclick="event.stopPropagation();toggleNotes()">▾</button>
+    </div>
+
+    <div class="notes-body" id="notesBody">
+      <div class="notes-filter" id="notesFilter" style="margin-bottom:10px">
+        <button data-f="open-all" class="active">كل المفتوحة</button>
+        <button data-f="open">هذا الشهر</button>
+        <button data-f="all">الكل (شهر)</button>
+        <button data-f="done">المحلولة (شهر)</button>
+      </div>
+      <div class="note-input-row">
+        <select id="notePriority">
+          <option value="normal">💬 عادية</option>
+          <option value="urgent">🚨 عاجلة</option>
+          <option value="idea">💡 فكرة</option>
+        </select>
+        <input id="noteText" type="text" placeholder="اكتب ملاحظة..." onkeypress="if(event.key==='Enter')addNote()">
+        <button onclick="addNote()">+ إضافة</button>
+      </div>
+      <div style="font-size:11px; color:var(--muted); margin-bottom:8px;">
+        الإضافة تذهب لـ <b id="notesMonthLbl">—</b>
+      </div>
+
+      <div id="notesList"></div>
+    </div>
+  </div>
+</div>
+
 <footer>Khidma v2 · 2026</footer>
 
 <script src="config.js"></script>
@@ -305,7 +308,7 @@ initFirebase();
 let CURRENT_MONTH = getWorkingMonth();
 let noteFilter = 'open-all';   // default: show open notes across ALL months (sticky view)
 let notesByMonth = {};          // { 'YYYY-MM': [notes] }
-let notesPanelOpen = localStorage.getItem('notesOpen') !== '0';  // remember user pref
+let notesPanelOpen = localStorage.getItem('notesOpen') === '1';  // default collapsed, remember user pref
 
 renderMonthChip('monthChipHolder', (ym) => {
   CURRENT_MONTH = ym;
@@ -325,19 +328,19 @@ function updateMonthLabels() {
 
 function toggleNotes() {
   notesPanelOpen = !notesPanelOpen;
-  const body = document.getElementById('notesBody');
-  const btn = document.getElementById('notesToggleBtn');
-  body.classList.toggle('open', notesPanelOpen);
-  btn.textContent = notesPanelOpen ? '▴' : '▾';
+  applyNotesVisibility();
   localStorage.setItem('notesOpen', notesPanelOpen ? '1' : '0');
 }
-// Initialize visibility on load
-window.addEventListener('DOMContentLoaded', () => {
+function applyNotesVisibility() {
   const body = document.getElementById('notesBody');
   const btn = document.getElementById('notesToggleBtn');
-  if (notesPanelOpen) { body.classList.add('open'); btn.textContent = '▴'; }
-  else { btn.textContent = '▾'; }
-});
+  const card = document.getElementById('notesCard');
+  if (!body || !btn || !card) return;
+  body.classList.toggle('open', notesPanelOpen);
+  card.classList.toggle('expanded', notesPanelOpen);
+  btn.textContent = notesPanelOpen ? '▴' : '▾';
+}
+window.addEventListener('DOMContentLoaded', applyNotesVisibility);
 
 // Filter buttons
 document.querySelectorAll('#notesFilter button').forEach(b => {
