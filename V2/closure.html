@@ -1191,22 +1191,9 @@ function renderStep5() {
     feeHtml = `<div>بدون إضافة رسوم</div>`;
   }
 
-  // ─── Pool transfer: Y → N (Y sends his pool contribution to N for sadaqat in her areas) ───
-  const poolTransferYtoN = computePoolTransferYtoN();
-  if (poolTransferYtoN > 0) {
-    html += `<div class="area-row" style="background:#fdf7e8;border-right:3px solid var(--gold)">
-      <div>
-        <b>تحويل من بركة يوسف لنشوى</b>
-        <div class="text-xs" style="color:#6d4e00">يوسف يسلّم نشوى هذا المبلغ لتمويل كفالات صدقات في مناطقها</div>
-      </div>
-      <div class="font-mono"><b>${fmt(poolTransferYtoN)}</b></div>
-      <div class="font-mono" style="color:#3b82f6">+${fmt(poolTransferYtoN)}</div>
-      <div class="font-mono" style="color:#a855f7">−${fmt(poolTransferYtoN)}</div>
-    </div>`;
-    yousTotal += poolTransferYtoN;
-    nashTotal -= poolTransferYtoN;
-    // grand unchanged — this is an internal transfer, not a new disbursement
-  }
+  // Note: pool contribution is baked into Y's area shares by autoAllocate; no separate transfer row needed.
+  // If Y's pool deduction exceeds what's been allocated to his areas, it means he still has pool money
+  // to deploy — guide the user to re-run auto-fill or adjust manually.
 
   html += `<div class="final-total">
     <div class="box"><div class="label">الإجمالي الكلي</div><div class="value">${fmt(grand)}</div></div>
@@ -1298,19 +1285,41 @@ function computeYoussefCollection(ym) {
 
 function autoAllocate() {
   const {areas} = computeAreaTotals();
-  const youssefCollection = computeYoussefCollection(CURRENT_MONTH);
+  const baseYoussef = computeYoussefCollection(CURRENT_MONTH);
+
+  // Extend Y's capacity with his pool contribution — per Youssef's model:
+  // "Youssef sends from pool directly to his locations; Nashwa's share there reduces."
+  // Formula: deductedY minus (sadaqat on his own PTs, already in base) minus (fee, separate line)
+  const poolExtra = state.pool
+    ? Math.max(0, (state.pool.deductedY || 0) - youssefOwnSadaqatPtFunded() - (state.pool.feeFromY || 0))
+    : 0;
+  const youssefCollection = baseYoussef + poolExtra;
 
   const maasaraTotal = (areas['المعصرة']?.total) || 0;
   const amakenTotal = (areas['أماكن_أخرى']?.total) || 0;
   const kafrTotal = (areas['كفر_علو']?.total) || 0;
   const safTotal = (areas['الصف']?.total) || 0;
 
-  // Rule application
+  // Rule application: Maasara full → Amaken 4,000 → Kafr Olw remainder.
+  // If Y has pool extra beyond what Kafr Olw can absorb, overflow to Amaken (up to its total),
+  // then to Saf as a last resort.
   const youssefMaasara = Math.min(maasaraTotal, Math.max(0, youssefCollection - SADAQAT_PASSTHROUGH_AMAKEN));
-  const youssefAmaken = Math.min(SADAQAT_PASSTHROUGH_AMAKEN, Math.max(0, amakenTotal));
-  const remainingForKafr = Math.max(0, youssefCollection - youssefMaasara - youssefAmaken);
-  const youssefKafr = Math.min(remainingForKafr, kafrTotal);
-  const youssefSaf = 0;
+  let youssefAmaken = Math.min(SADAQAT_PASSTHROUGH_AMAKEN, Math.max(0, amakenTotal));
+  let remainingForKafr = Math.max(0, youssefCollection - youssefMaasara - youssefAmaken);
+  let youssefKafr = Math.min(remainingForKafr, kafrTotal);
+  let overflow = remainingForKafr - youssefKafr;
+  // Overflow → fill rest of Amaken
+  if (overflow > 0) {
+    const amakenRoom = Math.max(0, amakenTotal - youssefAmaken);
+    const addToAmaken = Math.min(amakenRoom, overflow);
+    youssefAmaken += addToAmaken;
+    overflow -= addToAmaken;
+  }
+  // Final overflow → Saf (unusual)
+  let youssefSaf = 0;
+  if (overflow > 0) {
+    youssefSaf = Math.min(safTotal, overflow);
+  }
 
   state.youssef_by_area = {
     'الصف': youssefSaf,
@@ -1333,16 +1342,22 @@ function autoAllocate() {
     warning = `<div style="color:#b00;margin-top:6px">⚠️ يوسف محتاج يدفع ${fmt(-diff)} زيادة عن تحصيله (من نشوى أو جيبه)</div>`;
   }
   summary.style.display = 'block';
+  const poolExtraNote = poolExtra > 0
+    ? `<div style="font-size:11px;color:#6d4e00;margin-top:4px;background:#fdf7e8;padding:6px 8px;border-radius:4px">💰 يشمل ${fmt(poolExtra)} جنيه مساهمة يوسف في البركة (مُوزَّعة على مناطقه مباشرة بدلاً من تحويلها لنشوى)</div>`
+    : '';
   summary.innerHTML = `
     <b>📊 ملخص التعبئة التلقائية</b>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px 16px;margin-top:6px">
-      <div>تحصيل يوسف (من 15 PT):</div><div><b>${fmt(youssefCollection)}</b></div>
+      <div>تحصيل يوسف من كفلائه:</div><div><b>${fmt(baseYoussef)}</b></div>
+      ${poolExtra > 0 ? `<div>+ مساهمة البركة:</div><div><b>${fmt(poolExtra)}</b></div>` : ''}
+      <div>السعة الإجمالية:</div><div><b>${fmt(youssefCollection)}</b></div>
       <div>مجموع تحويلات يوسف:</div><div><b>${fmt(youssefTotal)}</b></div>
       <div>• المعصرة:</div><div>${fmt(youssefMaasara)}</div>
       <div>• كفر علو:</div><div>${fmt(youssefKafr)}</div>
-      <div>• أماكن أخرى:</div><div>${fmt(youssefAmaken)} (كفالة يوسف صدقات)</div>
-      <div>• الصف:</div><div>${fmt(youssefSaf)}</div>
+      <div>• أماكن أخرى:</div><div>${fmt(youssefAmaken)}</div>
+      ${youssefSaf > 0 ? `<div>• الصف:</div><div>${fmt(youssefSaf)}</div>` : ''}
     </div>
+    ${poolExtraNote}
     ${warning}
   `;
 
@@ -1387,20 +1402,7 @@ function renderStep6() {
     return `<tr><td>${areaLabel}</td><td class="font-mono">${fmt(total)}</td><td class="font-mono">${fmt(yous)}</td><td class="font-mono">${fmt(nash)}</td></tr>`;
   }).join('');
 
-  // Pool transfer Y→N (same as Step 5)
-  const poolTransferYtoN = computePoolTransferYtoN();
-  let poolTransferRow = '';
-  if (poolTransferYtoN > 0) {
-    poolTransferRow = `<tr style="background:#fdf7e8">
-      <td><b>+ من بركة يوسف لنشوى</b><div class="text-xs" style="color:#6d4e00">تمويل صدقات في مناطق نشوى</div></td>
-      <td class="font-mono">${fmt(poolTransferYtoN)}</td>
-      <td class="font-mono" style="color:#3b82f6">+${fmt(poolTransferYtoN)}</td>
-      <td class="font-mono" style="color:#a855f7">−${fmt(poolTransferYtoN)}</td>
-    </tr>`;
-    yousTotal += poolTransferYtoN;
-    nashTotal -= poolTransferYtoN;
-  }
-
+  // Pool contribution is baked into Y's area shares by autoAllocate; no separate transfer row.
   const zakatUsed = Object.values(state.zakat_distribution||{}).reduce((a,b)=>a+b,0);
   const poolClosing = state.pool ? (state.pool.closingY + state.pool.closingN) : 0;
   const poolDebt = state.pool ? state.pool.debt : 0;
@@ -1410,7 +1412,7 @@ function renderStep6() {
 
   document.getElementById('finalReview').innerHTML = `<table>
     <thead><tr><th>المنطقة</th><th>الإجمالي</th><th>يوسف</th><th>نشوى</th></tr></thead>
-    <tbody>${rows}${poolTransferRow}
+    <tbody>${rows}
       <tr style="background:var(--accent);color:#fff;font-weight:700">
         <td>الإجمالي</td>
         <td class="font-mono">${fmt(grand)}</td>
@@ -1816,10 +1818,7 @@ function renderStep8() {
   if (feeAmount > 0) adjWithFee['كفر_علو'] = (adjWithFee['كفر_علو']||0) + feeAmount;
   const grandAdjWithFee = Object.values(adjWithFee).reduce((s,v)=>s+v,0);
 
-  // Pool transfer Y → N
-  const poolTransferYtoN = computePoolTransferYtoN();
-
-  // Youssef / Nashwa split including fee split on Kafr Olw + pool transfer
+  // Pool contribution is baked into state.youssef_by_area via autoAllocate
   const yByA = state.youssef_by_area || {};
   let yousTotal = 0, nashTotal = 0;
   ['الصف','كفر_علو','المعصرة','أماكن_أخرى'].forEach(a => {
@@ -1830,9 +1829,6 @@ function renderStep8() {
     }
     yousTotal += yShare; nashTotal += nShare;
   });
-  // Pool transfer: Y sends, N receives (reduces her burden)
-  yousTotal += poolTransferYtoN;
-  nashTotal -= poolTransferYtoN;
 
   // Per-area breakdown: who pays what (based on step 5 "خطة التحويل")
   let areaLines = '';
@@ -1869,8 +1865,7 @@ function renderStep8() {
 
 ━━━━━━━━━━━━━━
 *خطة التحويل* 📊
-${areaLines}${poolTransferYtoN > 0 ? `\n+ *تحويل من بركة يوسف لنشوى*: ${fmt(poolTransferYtoN)}
-   _(لتمويل كفالات صدقات في مناطق نشوى)_\n` : ''}
+${areaLines}
 الإجمالي الكلي: *${fmt(grandAdjWithFee)}*
 نصيب نشوى: *${fmt(nashTotal)}*
 نصيب يوسف: *${fmt(yousTotal)}*
@@ -1949,11 +1944,26 @@ function goStep(n) {
   if (n===3) renderStep3();
   if (n===4) renderStep4();
   if (n===5) {
-    // Auto-fill with default rule if allocation is all zeros (first visit)
+    // Auto-fill rules:
+    // 1. If allocation is all zeros (first visit) → run autoAllocate
+    // 2. If pool contribution changed since last autoAllocate → suggest re-run via a prompt
     const sum = Object.values(state.youssef_by_area).reduce((a,b)=>a+b,0);
     if (sum === 0) {
       try { autoAllocate(); } catch(e) { console.warn('autoAllocate failed:', e); renderStep5(); }
     } else {
+      // Check if pool contribution exceeds what Y's current area shares + fee would absorb
+      const yAreaSum = sum;
+      const baseY = computeYoussefCollection(CURRENT_MONTH);
+      const poolExtra = state.pool ? Math.max(0, (state.pool.deductedY||0) - youssefOwnSadaqatPtFunded() - (state.pool.feeFromY||0)) : 0;
+      const expectedY = baseY + poolExtra;
+      if (poolExtra > 0 && Math.abs(yAreaSum - expectedY) > 1) {
+        // Y's manual allocation doesn't include current pool contribution
+        setTimeout(() => {
+          if (confirm(`💰 يوسف ساهم بـ ${fmt(poolExtra)} جنيه في البركة لم تُوزَّع بعد على المناطق.\n\nهل تريد إعادة التعبئة التلقائية لتوزيع هذا المبلغ على مناطقه مباشرة؟`)) {
+            autoAllocate();
+          }
+        }, 300);
+      }
       renderStep5();
     }
   }
@@ -2104,17 +2114,10 @@ async function closeMonth() {
     yousTotal += yous; nashTotal += nash; grand += total;
   });
 
-  // Apply pool transfer Y → N (money Y physically sends to N for sadaqat in her areas)
-  const poolTransferYtoN = computePoolTransferYtoN();
-  yousTotal += poolTransferYtoN;
-  nashTotal -= poolTransferYtoN;
-
+  // Pool contribution baked into Y's area allocations by autoAllocate — no separate transfer.
   const poolSummary = state.pool
     ? `بركة الصدقات ختامي: يوسف ${fmt(state.pool.closingY)} · نشوى ${state.pool.closingN<0?'('+fmt(-state.pool.closingN)+'−)':fmt(state.pool.closingN)}${state.pool.debt>0?` · عجز ${fmt(state.pool.debt)}`:''}`
     : '';
-  const poolTransferLine = poolTransferYtoN > 0
-    ? `تحويل من بركة يوسف لنشوى: <b>${fmt(poolTransferYtoN)}</b> جنيه`
-    : null;
 
   const ok = await confirmImpact({
     title: `إقفال ${arabicMonth(CURRENT_MONTH)}`,
@@ -2123,7 +2126,6 @@ async function closeMonth() {
       `الإجمالي الكلي: <b>${fmt(grand)}</b>`,
       `نصيب يوسف: <b>${fmt(yousTotal)}</b>`,
       `نصيب نشوى: <b>${fmt(nashTotal)}</b>`,
-      poolTransferLine,
       poolSummary ? `<b>${poolSummary}</b>` : null,
       `عدد التعديلات المطبّقة: <b>${pendingEdits.length}</b>`,
       `نسخة احتياطية كاملة ستُحفظ تلقائياً ✓`
